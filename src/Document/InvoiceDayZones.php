@@ -71,8 +71,9 @@ final class InvoiceDayZones
     }
 
     /**
-     * Shopware's validator also accepts zone names only Intl knows, which PHP
-     * cannot open. Such a zone stops the create: no zone is put in its place.
+     * Shopware's validator accepts a zone name from PHP's list or from Intl's, so
+     * a stored zone may be one PHP cannot open. Such a zone stops the create: no
+     * zone is put in its place.
      */
     private static function open(string $zone, string $field): \DateTimeZone
     {
