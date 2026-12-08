@@ -40,6 +40,7 @@ use Shopware\Core\Checkout\Order\OrderCollection;
 use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
 use Shopware\Core\Defaults;
+use Shopware\Core\Framework\Api\Context\AdminApiSource;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
@@ -120,6 +121,25 @@ final class BeliqInvoiceRendererTest extends TestCase
 
         // Not the order date (2026-06-30), and not the clock's day.
         self::assertSame([['2026-11-25', '2026-11-25'], ['2026-11-24', '2026-11-24'], ['2026-11-26', '2026-11-26']], $sent);
+    }
+
+    public function testADatePickedByAnAdminIsTheDayInTheAdminsProfileZone(): void
+    {
+        // The create dialog's date picker works in the admin user's profile zone.
+        // 20 December picked in Zurich arrives as 2026-12-19T23:30:00.000Z.
+        $userId = Uuid::randomHex();
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, userZones: [$userId => 'Europe/Zurich'])
+            ->render(
+                [$order->getId() => $this->operation($order->getId(), 'xml', ['documentDate' => '2026-12-19T23:30:00.000Z'])],
+                new Context(new AdminApiSource($userId)),
+                new DocumentRendererConfig(),
+            );
+
+        self::assertSame('2026-12-20', json_decode((string) $http->lastCall()['body'], true)['invoice']['issueDate']);
+        self::assertSame('2026-12-20', $result->getOrderSuccess($order->getId())?->getConfig()[BeliqInvoiceRenderer::ISSUE_DATE_CONFIG] ?? null);
     }
 
     public function testWithoutADocumentDateTheIssueDateIsTheUtcDayOfTheCreate(): void
@@ -756,6 +776,7 @@ final class BeliqInvoiceRendererTest extends TestCase
      * @param list<array{0: string, 1: string}> $shipped delivery id and time of each move from open to shipped
      * @param array<string, string> $issueDates by number, the issue date a beliq document recorded
      * @param list<string> $otherOrders numbers of beliq documents on other orders
+     * @param array<string, string> $userZones by admin user id, the time zone in the user's profile
      */
     private function renderer(
         OrderEntity $order,
@@ -770,6 +791,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         array $issueDates = [],
         array $otherOrders = [],
         ?ClockInterface $clock = null,
+        array $userZones = [],
     ): BeliqInvoiceRenderer {
         if ($orderRepository === null) {
             $orderRepository = $this->createMock(EntityRepository::class);
