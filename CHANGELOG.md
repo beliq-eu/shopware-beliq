@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.15 (2026-12-08)
 
 - The issue date (BT-2) and the actual delivery date (BT-72) are days in the
   time zone the merchant set in Shopware. A date picked in the create dialog is
