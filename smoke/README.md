@@ -56,6 +56,13 @@ configured reason, and the others carry none. More cases:
   and `<order>-3`. Only a stub run makes the two overlap for sure: it delays
   each generate answer by 2 s. Against the API the case passes without the
   lock whenever the second create starts after the first is stored;
+- with the sales channel's business time zone set to a zone whose day differs
+  from the UTC day, the paid transition's document carries that zone's day,
+  and a date the admin picks is read in the admin's profile zone (UTC). With
+  the admin's profile zone set to `Europe/Zurich` and then
+  `America/Los_Angeles`, a picked date is read in each zone. Every other case
+  runs with no business time zone and the profile zone UTC, which the
+  preconditions check;
 - the admin's Preview returns the plugin's local notice, stores nothing and,
   in a stub run, makes no generate call.
 
@@ -68,7 +75,7 @@ BELIQ_API_KEY=... BELIQ_BASE_URL=https://api.beliq.eu ./run.sh
 ```
 
 `BELIQ_BASE_URL` is resolved inside the container, so an API on this machine is
-`http://host.docker.internal:<port>`. One run makes 11 generate and 6 validate
+`http://host.docker.internal:<port>`. One run makes 15 generate and 6 validate
 calls with the key.
 
 ```bash

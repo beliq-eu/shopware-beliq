@@ -105,11 +105,28 @@ function adminToken(): string
     return $token;
 }
 
+/**
+ * A token for a write to a user, which Shopware allows only with the
+ * `user-verified` scope of a password grant made within the last 10 minutes.
+ */
+function userVerifiedToken(): string
+{
+    $res = http('POST', SHOP . '/api/oauth/token', ['Content-Type: application/json'], json_encode([
+        'grant_type' => 'password',
+        'client_id' => 'administration',
+        'username' => 'admin',
+        'password' => 'shopware',
+        'scope' => 'write user-verified',
+    ]));
+
+    return json_decode($res['body'], true)['access_token'] ?? throw new RuntimeException('Admin API login with user-verified failed: ' . $res['status']);
+}
+
 /** Admin API call; returns the decoded JSON (or null for an empty body), throws on a non-2xx. */
-function admin(string $method, string $path, ?array $body = null): ?array
+function admin(string $method, string $path, ?array $body = null, ?string $token = null): ?array
 {
     $res = http($method, SHOP . '/api' . $path, [
-        'Authorization: Bearer ' . adminToken(),
+        'Authorization: Bearer ' . ($token ?? adminToken()),
         'Accept: application/json',
         'Content-Type: application/json',
     ], $body === null ? null : json_encode($body));
@@ -500,6 +517,10 @@ foreach (search('country', ['filter' => [['type' => 'equalsAny', 'field' => 'iso
     $isEu[$country['iso']] = $country['isEu'] ?? null;
 }
 check(($isEu['AT'] ?? null) === true && ($isEu['CH'] ?? null) === false, 'Shopware marks AT as an EU member and CH as not (' . json_encode($isEu) . ')');
+// Every case before the zone case reads its days as UTC days.
+check(array_key_exists('businessTimeZone', $channel) && $channel['businessTimeZone'] === null, 'the sales channel has no business time zone (got ' . json_encode($channel['businessTimeZone'] ?? null) . ')');
+$adminUser = search('user', ['filter' => [['type' => 'equals', 'field' => 'username', 'value' => 'admin']]])[0];
+check(($adminUser['timeZone'] ?? null) === 'UTC', 'the admin user\'s profile zone is UTC (got ' . json_encode($adminUser['timeZone'] ?? null) . ')');
 $shop = [
     'accessKey' => $channel['accessKey'],
     'domain' => $channel['domains'][0]['url'],
@@ -1022,6 +1043,76 @@ try {
     }
 } catch (Throwable $e) {
     check(false, 'the two-creates case raised ' . $e->getMessage());
+}
+
+echo "\n== Case: each day in the zone the merchant set ==\n";
+// The automatic create takes the day in the sales channel's business time zone.
+// A date the admin picks is read in the admin's profile zone, where the create
+// dialog's date picker works, and not in the business time zone.
+try {
+    configure(array_merge($base, $cases['German XRechnung (xml)']['config']));
+    // A zone whose day differs from the UTC day at any time of the run: +14 h
+    // from 11:00 UTC, -11 h before.
+    $businessZone = (int) gmdate('G') >= 11 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago';
+    $zoneDay = static fn (): string => (new DateTimeImmutable('now', new DateTimeZone($businessZone)))->format('Y-m-d');
+    $order = placeOrder($shop, $product19, 1, $germanBuyer);
+    $m = $order['number'];
+    admin('PATCH', '/sales-channel/' . $channel['id'], ['businessTimeZone' => $businessZone]);
+    try {
+        $day = $zoneDay();
+        check($day !== gmdate('Y-m-d'), 'today in ' . $businessZone . ' is ' . $day . ', not the UTC day ' . gmdate('Y-m-d'));
+        transition($order['id'], 'paid');
+        $documents = beliqDocuments($order['id']);
+        check(count($documents) === 1, 'the paid transition stored one beliq document');
+        if (count($documents) === 1) {
+            checkIssueDateAndPreceding($documents[0], $day, null, $stub, $baseUrl);
+        }
+        check($zoneDay() === $day, 'the case stayed within ' . $day . ' in ' . $businessZone . ', as its issue date check assumes');
+
+        // 20 November picked by an admin whose profile zone is UTC.
+        $create = admin('POST', '/_action/order/document/' . DOCUMENT_TYPE . '/create', [['orderId' => $order['id'], 'config' => ['documentDate' => '2026-11-20T23:30:00.000Z']]]);
+        check(($create['errors'] ?? []) === [], 'the create with a picked date succeeds (' . json_encode($create['errors'] ?? []) . ')');
+        $documents = beliqDocuments($order['id']);
+        check(count($documents) === 2, 'the order holds two beliq documents');
+        if (count($documents) === 2) {
+            checkIssueDateAndPreceding($documents[1], '2026-11-20', ['id' => $m, 'issueDate' => $day], $stub, $baseUrl);
+        }
+    } finally {
+        try {
+            admin('PATCH', '/sales-channel/' . $channel['id'], ['businessTimeZone' => null]);
+        } catch (Throwable $e) {
+            check(false, 'clearing the business time zone raised ' . $e->getMessage());
+        }
+    }
+
+    // East and west of UTC: what the create dialog sends when an admin in each
+    // zone picks 20 and 19 November.
+    $previous = ['id' => $m . '-2', 'issueDate' => '2026-11-20'];
+    try {
+        foreach ([
+            ['Europe/Zurich', '2026-11-19T23:30:00.000Z', '2026-11-20'],
+            ['America/Los_Angeles', '2026-11-20T06:30:00.000Z', '2026-11-19'],
+        ] as $i => [$profileZone, $documentDate, $expected]) {
+            admin('PATCH', '/user/' . $adminUser['id'], ['timeZone' => $profileZone], userVerifiedToken());
+            $create = admin('POST', '/_action/order/document/' . DOCUMENT_TYPE . '/create', [['orderId' => $order['id'], 'config' => ['documentDate' => $documentDate]]]);
+            check(($create['errors'] ?? []) === [], 'the create by an admin in ' . $profileZone . ' succeeds (' . json_encode($create['errors'] ?? []) . ')');
+            $documents = beliqDocuments($order['id']);
+            $number = $m . '-' . ($i + 3);
+            check(($documents[$i + 2]['documentNumber'] ?? null) === $number, 'the new document is numbered ' . $number);
+            if (isset($documents[$i + 2])) {
+                checkIssueDateAndPreceding($documents[$i + 2], $expected, $previous, $stub, $baseUrl);
+            }
+            $previous = ['id' => $number, 'issueDate' => $expected];
+        }
+    } finally {
+        try {
+            admin('PATCH', '/user/' . $adminUser['id'], ['timeZone' => $adminUser['timeZone']], userVerifiedToken());
+        } catch (Throwable $e) {
+            check(false, 'restoring the admin user\'s profile zone raised ' . $e->getMessage());
+        }
+    }
+} catch (Throwable $e) {
+    check(false, 'the zone case raised ' . $e->getMessage());
 }
 
 echo "\n== Case: the admin's Preview makes no beliq call ==\n";
