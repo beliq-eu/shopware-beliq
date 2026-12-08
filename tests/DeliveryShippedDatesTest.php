@@ -37,13 +37,23 @@ final class DeliveryShippedDatesTest extends TestCase
             [$second, 'shipped_partially', 'shipped', '2026-07-03T00:30:00+02:00'],
         ], $criteria);
 
-        $dates = $lookup->forDeliveries([$first, $second], Context::createDefaultContext());
+        $dates = $lookup->forDeliveries([$first, $second], new \DateTimeZone('UTC'), Context::createDefaultContext());
 
         self::assertSame([$first => ['2026-07-01'], $second => ['2026-07-02']], $dates);
         self::assertInstanceOf(Criteria::class, $criteria);
         $filters = $criteria->getFilters();
         self::assertEquals(new EqualsFilter('entityName', 'order_delivery'), $filters[0]);
         self::assertEquals(new EqualsAnyFilter('referencedId', [$first, $second]), $filters[1]);
+    }
+
+    public function testADayIsTheDateInTheZoneGiven(): void
+    {
+        $delivery = Uuid::randomHex();
+        $criteria = null;
+        $lookup = $this->lookup([[$delivery, 'open', 'shipped', '2026-11-30T23:30:00+00:00']], $criteria);
+
+        self::assertSame([$delivery => ['2026-12-01']], $lookup->forDeliveries([$delivery], new \DateTimeZone('Europe/Berlin'), Context::createDefaultContext()));
+        self::assertSame([$delivery => ['2026-11-30']], $lookup->forDeliveries([$delivery], new \DateTimeZone('America/New_York'), Context::createDefaultContext()));
     }
 
     public function testADeliverySetToShippedAgainAfterACancelKeepsBothDays(): void
@@ -57,7 +67,7 @@ final class DeliveryShippedDatesTest extends TestCase
             [$delivery, 'open', 'shipped', '2026-07-04T09:00:00+00:00'],
         ], $criteria);
 
-        self::assertSame([$delivery => ['2026-07-01', '2026-07-04']], $lookup->forDeliveries([$delivery], Context::createDefaultContext()));
+        self::assertSame([$delivery => ['2026-07-01', '2026-07-04']], $lookup->forDeliveries([$delivery], new \DateTimeZone('UTC'), Context::createDefaultContext()));
     }
 
     public function testADeliveryNeverSetToShippedHasNoEntry(): void
@@ -66,7 +76,7 @@ final class DeliveryShippedDatesTest extends TestCase
         $criteria = null;
         $lookup = $this->lookup([[$delivery, 'open', 'cancelled', '2026-07-01T09:00:00+00:00']], $criteria);
 
-        self::assertSame([], $lookup->forDeliveries([$delivery], Context::createDefaultContext()));
+        self::assertSame([], $lookup->forDeliveries([$delivery], new \DateTimeZone('UTC'), Context::createDefaultContext()));
     }
 
     public function testNoDeliveriesReadsNothing(): void
@@ -74,7 +84,7 @@ final class DeliveryShippedDatesTest extends TestCase
         $repository = $this->createMock(EntityRepository::class);
         $repository->expects(self::never())->method('search');
 
-        self::assertSame([], (new DeliveryShippedDates($repository))->forDeliveries([], Context::createDefaultContext()));
+        self::assertSame([], (new DeliveryShippedDates($repository))->forDeliveries([], new \DateTimeZone('UTC'), Context::createDefaultContext()));
     }
 
     /**

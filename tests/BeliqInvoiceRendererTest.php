@@ -5,6 +5,7 @@ namespace Beliq\Shopware\Tests;
 use Beliq\Shopware\Config\PluginConfigProvider;
 use Beliq\Shopware\Document\BeliqInvoiceRenderer;
 use Beliq\Shopware\Document\DeliveryShippedDates;
+use Beliq\Shopware\Document\InvoiceDayZones;
 use Beliq\Shopware\Document\InvoiceDocumentLookup;
 use Beliq\Shopware\Document\IssuedInvoiceNumbers;
 use Beliq\Shopware\Exception\MissingOrderDataException;
@@ -40,6 +41,7 @@ use Shopware\Core\Checkout\Order\OrderCollection;
 use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
 use Shopware\Core\Defaults;
+use Shopware\Core\Framework\Api\Context\AdminApiSource;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
@@ -48,10 +50,13 @@ use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
 use Shopware\Core\Framework\Uuid\Uuid;
 use Shopware\Core\System\Country\CountryEntity;
 use Shopware\Core\System\Currency\CurrencyEntity;
+use Shopware\Core\System\SalesChannel\SalesChannelEntity;
 use Shopware\Core\System\StateMachine\Aggregation\StateMachineHistory\StateMachineHistoryCollection;
 use Shopware\Core\System\StateMachine\Aggregation\StateMachineHistory\StateMachineHistoryEntity;
 use Shopware\Core\System\StateMachine\Aggregation\StateMachineState\StateMachineStateEntity;
 use Shopware\Core\System\SystemConfig\SystemConfigService;
+use Shopware\Core\System\User\UserCollection;
+use Shopware\Core\System\User\UserEntity;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\PersistingStoreInterface;
@@ -101,14 +106,15 @@ final class BeliqInvoiceRendererTest extends TestCase
         self::assertArrayNotHasKey('precedingInvoiceReference', $sent['invoice']);
     }
 
-    public function testTheIssueDateIsTheDayOfTheDocumentDateTheCreateDialogSends(): void
+    public function testADocumentDateNoAdminSentIsTheDayInTheSalesChannelsZone(): void
     {
         $order = $this->businessOrder('SW10042');
         $sent = [];
-        // The Administration's create dialog sends `new Date().toISOString()`, and
-        // Shopware's storage format has no zone. An offset is converted: 00:30 at
-        // +01:00 is still the 26th in UTC.
-        foreach (['2026-11-25T08:15:00.000Z', '2026-11-24 10:00:00.000', '2026-11-27T00:30:00+01:00'] as $documentDate) {
+        // With no business time zone on the sales channel, the day is the UTC day.
+        // Shopware's storage format has no offset and is UTC. An offset is
+        // converted: 00:30 at +01:00 is still the 26th in UTC. A plain day is
+        // that day.
+        foreach (['2026-11-25T08:15:00.000Z', '2026-11-24 10:00:00.000', '2026-11-27T00:30:00+01:00', '2026-11-23'] as $documentDate) {
             $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
             $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http)
                 ->render([$order->getId() => $this->operation($order->getId(), 'xml', ['documentDate' => $documentDate])], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -119,13 +125,79 @@ final class BeliqInvoiceRendererTest extends TestCase
         }
 
         // Not the order date (2026-06-30), and not the clock's day.
-        self::assertSame([['2026-11-25', '2026-11-25'], ['2026-11-24', '2026-11-24'], ['2026-11-26', '2026-11-26']], $sent);
+        self::assertSame([['2026-11-25', '2026-11-25'], ['2026-11-24', '2026-11-24'], ['2026-11-26', '2026-11-26'], ['2026-11-23', '2026-11-23']], $sent);
+    }
+
+    public function testADocumentDateAnIntegrationSendsIsTheDayInTheBusinessTimeZone(): void
+    {
+        $sent = [];
+        foreach (['Europe/Berlin', null] as $businessZone) {
+            $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+            $order = $this->businessOrder('SW10042');
+            $order->getSalesChannel()?->setBusinessTimeZone($businessZone);
+            $this->renderer($order, $this->config('zugferd', 'xml'), $http)
+                ->render(
+                    [$order->getId() => $this->operation($order->getId(), 'xml', ['documentDate' => '2026-12-19T23:30:00.000Z'])],
+                    new Context(new AdminApiSource(null, Uuid::randomHex())),
+                    new DocumentRendererConfig(),
+                );
+            $sent[] = json_decode((string) $http->lastCall()['body'], true)['invoice']['issueDate'];
+        }
+
+        self::assertSame(['2026-12-20', '2026-12-19'], $sent);
+    }
+
+    public function testADatePickedByAnAdminIsTheDayInTheAdminsProfileZone(): void
+    {
+        // The create dialog's date picker works in the admin user's profile zone.
+        // 20 December picked in Zurich arrives as 2026-12-19T23:30:00.000Z.
+        $userId = Uuid::randomHex();
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, userZones: [$userId => 'Europe/Zurich'])
+            ->render(
+                [$order->getId() => $this->operation($order->getId(), 'xml', ['documentDate' => '2026-12-19T23:30:00.000Z'])],
+                new Context(new AdminApiSource($userId)),
+                new DocumentRendererConfig(),
+            );
+
+        self::assertSame('2026-12-20', json_decode((string) $http->lastCall()['body'], true)['invoice']['issueDate']);
+        self::assertSame('2026-12-20', $result->getOrderSuccess($order->getId())?->getConfig()[BeliqInvoiceRenderer::ISSUE_DATE_CONFIG] ?? null);
+    }
+
+    public function testADatePickedByAnAdminIsReadInTheProfileZoneNotTheBusinessTimeZone(): void
+    {
+        $sent = [];
+        foreach ([
+            // West of UTC: 19 December picked in Los Angeles.
+            ['America/Los_Angeles', '2026-12-20T06:30:00.000Z'],
+            // The storage format's time is UTC, read in the profile zone.
+            ['Europe/Zurich', '2026-12-19 23:30:00.000'],
+            // A plain day names the day in any zone.
+            ['America/Los_Angeles', '2026-12-20'],
+        ] as [$profileZone, $documentDate]) {
+            $userId = Uuid::randomHex();
+            $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+            $order = $this->businessOrder('SW10042');
+            $order->getSalesChannel()?->setBusinessTimeZone('Pacific/Honolulu');
+            $this->renderer($order, $this->config('zugferd', 'xml'), $http, userZones: [$userId => $profileZone])
+                ->render(
+                    [$order->getId() => $this->operation($order->getId(), 'xml', ['documentDate' => $documentDate])],
+                    new Context(new AdminApiSource($userId)),
+                    new DocumentRendererConfig(),
+                );
+            $sent[] = json_decode((string) $http->lastCall()['body'], true)['invoice']['issueDate'];
+        }
+
+        self::assertSame(['2026-12-19', '2026-12-20', '2026-12-20'], $sent);
     }
 
     public function testWithoutADocumentDateTheIssueDateIsTheUtcDayOfTheCreate(): void
     {
-        // The automatic create sends no document date. A clock in another time
-        // zone still gives the UTC day.
+        // The automatic create sends no document date, and the sales channel has
+        // no business time zone. A clock in another time zone still gives the UTC
+        // day.
         $clock = new class implements ClockInterface {
             public function now(): \DateTimeImmutable
             {
@@ -140,6 +212,75 @@ final class BeliqInvoiceRendererTest extends TestCase
 
         self::assertSame('2026-11-26', json_decode((string) $http->lastCall()['body'], true)['invoice']['issueDate']);
         self::assertSame('2026-11-26', $result->getOrderSuccess($order->getId())?->getConfig()[BeliqInvoiceRenderer::ISSUE_DATE_CONFIG] ?? null);
+    }
+
+    public function testWithoutADocumentDateTheIssueDateIsTheDayInTheBusinessTimeZone(): void
+    {
+        // An admin who sets the order to paid starts the automatic create under
+        // their own source. With no document date, their profile zone plays no
+        // part.
+        $userId = Uuid::randomHex();
+        $sent = [];
+        foreach (['Europe/Berlin', null] as $businessZone) {
+            $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+            $order = $this->businessOrder('SW10042');
+            $order->getSalesChannel()?->setBusinessTimeZone($businessZone);
+            $result = $this->renderer(
+                $order,
+                $this->config('zugferd', 'xml'),
+                $http,
+                clock: new TestClock((new \DateTimeImmutable('2026-11-30T23:30:00Z'))->getTimestamp()),
+                userZones: [$userId => 'Asia/Tokyo'],
+            )->render([$order->getId() => $this->operation($order->getId(), 'xml')], new Context(new AdminApiSource($userId)), new DocumentRendererConfig());
+            $sent[] = [
+                json_decode((string) $http->lastCall()['body'], true)['invoice']['issueDate'],
+                $result->getOrderSuccess($order->getId())?->getConfig()[BeliqInvoiceRenderer::ISSUE_DATE_CONFIG] ?? null,
+            ];
+        }
+
+        self::assertSame([['2026-12-01', '2026-12-01'], ['2026-11-30', '2026-11-30']], $sent);
+    }
+
+    public function testAZonePhpCannotOpenFailsBeforeTheGenerate(): void
+    {
+        $userId = Uuid::randomHex();
+        $failures = [];
+        foreach ([
+            ['Mars/Olympus', 'UTC', null],
+            ['UTC', 'Mars/Olympus', '2026-12-19T23:30:00.000Z'],
+        ] as [$businessZone, $profileZone, $documentDate]) {
+            $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+            $order = $this->businessOrder('SW10042');
+            $order->getSalesChannel()?->setBusinessTimeZone($businessZone);
+            $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, userZones: [$userId => $profileZone])
+                ->render(
+                    [$order->getId() => $this->operation($order->getId(), 'xml', $documentDate === null ? [] : ['documentDate' => $documentDate])],
+                    new Context(new AdminApiSource($userId)),
+                    new DocumentRendererConfig(),
+                );
+
+            self::assertSame([], $http->calls, 'no billed generate');
+            $failures[] = $result->getOrderError($order->getId())?->getMessage();
+        }
+
+        self::assertStringStartsWith('The business time zone of sales channel "Storefront" is "Mars/Olympus"', (string) $failures[0]);
+        self::assertStringStartsWith('The time zone in the profile of admin user "admin-' . substr($userId, 0, 6) . '" is "Mars/Olympus"', (string) $failures[1]);
+    }
+
+    public function testAnAdminUserWhoIsNotFoundFailsBeforeTheGenerate(): void
+    {
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http)
+            ->render(
+                [$order->getId() => $this->operation($order->getId(), 'xml', ['documentDate' => '2026-12-19T23:30:00.000Z'])],
+                new Context(new AdminApiSource(Uuid::randomHex())),
+                new DocumentRendererConfig(),
+            );
+
+        self::assertNotNull($result->getOrderError($order->getId()));
+        self::assertSame([], $http->calls);
     }
 
     public function testADocumentDateThatIsNoDateFailsBeforeTheGenerate(): void
@@ -697,28 +838,9 @@ final class BeliqInvoiceRendererTest extends TestCase
     public function testACategoryKOrderSendsTheDayItsDeliveryWasSetToShipped(): void
     {
         $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
-        $order = $this->businessOrder('SW10053');
-        $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
-        $order->getOrderCustomer()?->setVatIds(['ATU12345678']);
-        $country = new CountryEntity();
-        $country->setUniqueIdentifier(Uuid::randomHex());
-        $country->setId(Uuid::randomHex());
-        $country->setIso('AT');
-        $country->setIsEu(true);
-        $shipTo = $this->address('Ring 1', '1010', 'Wien', 'AT', 'Kaeufer GmbH');
-        $shipTo->setCountry($country);
-        $delivery = new OrderDeliveryEntity();
-        $delivery->setId(Uuid::randomHex());
-        $delivery->setUniqueIdentifier($delivery->getId());
-        $delivery->setShippingCosts($order->getShippingCosts());
-        $delivery->setShippingOrderAddress($shipTo);
-        $order->setDeliveries(new OrderDeliveryCollection([$delivery]));
+        [$order, $deliveryId] = $this->intraCommunityOrder('SW10053');
 
-        $config = $this->config('xrechnung', 'xml', extra: [
-            'taxFreeEuBusiness' => 'K',
-            'intraCommunityReasonCode' => 'VATEX-EU-IC',
-        ]);
-        $result = $this->renderer($order, $config, $http, shipped: [[$delivery->getId(), '2026-07-02T08:00:00+00:00']])
+        $result = $this->renderer($order, $this->intraCommunityConfig(), $http, shipped: [[$deliveryId, '2026-07-02T08:00:00+00:00']])
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
 
         self::assertNull($result->getOrderError($order->getId()));
@@ -726,6 +848,27 @@ final class BeliqInvoiceRendererTest extends TestCase
         $sent = json_decode($http->lastCall()['body'], true);
         self::assertSame(['date' => '2026-07-02', 'address' => ['countryCode' => 'AT']], $sent['invoice']['delivery']);
         self::assertSame('K', $sent['invoice']['taxSummary'][0]['vatCategoryCode']);
+    }
+
+    public function testTheDayADeliveryWasSetToShippedIsTheDayInTheBusinessTimeZone(): void
+    {
+        $sent = [];
+        foreach (['Europe/Berlin', null] as $businessZone) {
+            $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+            [$order, $deliveryId] = $this->intraCommunityOrder('SW10053');
+            $order->getSalesChannel()?->setBusinessTimeZone($businessZone);
+            $this->renderer(
+                $order,
+                $this->intraCommunityConfig(),
+                $http,
+                shipped: [[$deliveryId, '2026-11-30T23:30:00+00:00']],
+                clock: new TestClock((new \DateTimeImmutable('2026-11-30T23:30:00Z'))->getTimestamp()),
+            )->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+            $invoice = json_decode((string) $http->lastCall()['body'], true)['invoice'];
+            $sent[] = [$invoice['issueDate'], $invoice['delivery']['date']];
+        }
+
+        self::assertSame([['2026-12-01', '2026-12-01'], ['2026-11-30', '2026-11-30']], $sent);
     }
 
     public function testATaxFreeOrderTheBusinessOnlySettingSkipsRecordsNoError(): void
@@ -751,11 +894,48 @@ final class BeliqInvoiceRendererTest extends TestCase
     }
 
     /**
+     * A tax-free order to a business in Austria with one delivery, which the
+     * intra-community setting puts in category K.
+     *
+     * @return array{0: OrderEntity, 1: string} the order and its delivery's id
+     */
+    private function intraCommunityOrder(string $number): array
+    {
+        $order = $this->businessOrder($number);
+        $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->getOrderCustomer()?->setVatIds(['ATU12345678']);
+        $country = new CountryEntity();
+        $country->setUniqueIdentifier(Uuid::randomHex());
+        $country->setId(Uuid::randomHex());
+        $country->setIso('AT');
+        $country->setIsEu(true);
+        $shipTo = $this->address('Ring 1', '1010', 'Wien', 'AT', 'Kaeufer GmbH');
+        $shipTo->setCountry($country);
+        $delivery = new OrderDeliveryEntity();
+        $delivery->setId(Uuid::randomHex());
+        $delivery->setUniqueIdentifier($delivery->getId());
+        $delivery->setShippingCosts($order->getShippingCosts());
+        $delivery->setShippingOrderAddress($shipTo);
+        $order->setDeliveries(new OrderDeliveryCollection([$delivery]));
+
+        return [$order, $delivery->getId()];
+    }
+
+    private function intraCommunityConfig(): PluginConfigProvider
+    {
+        return $this->config('xrechnung', 'xml', extra: [
+            'taxFreeEuBusiness' => 'K',
+            'intraCommunityReasonCode' => 'VATEX-EU-IC',
+        ]);
+    }
+
+    /**
      * @param list<string> $existingNumbers numbers of the beliq documents already on the order
      * @param EntityRepository<OrderCollection>|null $orderRepository
      * @param list<array{0: string, 1: string}> $shipped delivery id and time of each move from open to shipped
      * @param array<string, string> $issueDates by number, the issue date a beliq document recorded
      * @param list<string> $otherOrders numbers of beliq documents on other orders
+     * @param array<string, string> $userZones by admin user id, the time zone in the user's profile
      */
     private function renderer(
         OrderEntity $order,
@@ -770,6 +950,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         array $issueDates = [],
         array $otherOrders = [],
         ?ClockInterface $clock = null,
+        array $userZones = [],
     ): BeliqInvoiceRenderer {
         if ($orderRepository === null) {
             $orderRepository = $this->createMock(EntityRepository::class);
@@ -792,6 +973,7 @@ final class BeliqInvoiceRendererTest extends TestCase
             new InvoiceMapper(),
             $this->lookup($order->getId(), $existingNumbers, $issueDates, $otherOrders),
             $this->shippedDates($shipped),
+            new InvoiceDayZones($this->users($userZones)),
             new IssuedInvoiceNumbers($numbers ?? NumberDatabase::connect()),
             $locks ?? new LockFactory(new InMemoryStore()),
             $logger ?? new NullLogger(),
@@ -838,6 +1020,38 @@ final class BeliqInvoiceRendererTest extends TestCase
         );
 
         return new DeliveryShippedDates($repository);
+    }
+
+    /**
+     * @param array<string, string> $zones by admin user id, the time zone in the user's profile
+     *
+     * @return EntityRepository<UserCollection>
+     */
+    private function users(array $zones): EntityRepository
+    {
+        $users = [];
+        foreach ($zones as $id => $zone) {
+            $user = new UserEntity();
+            $user->setId($id);
+            $user->setUniqueIdentifier($id);
+            $user->setUsername('admin-' . substr($id, 0, 6));
+            $user->setTimeZone($zone);
+            $users[] = $user;
+        }
+
+        $repository = $this->createMock(EntityRepository::class);
+        $repository->method('search')->willReturnCallback(
+            static function (Criteria $criteria, Context $context) use ($users): EntitySearchResult {
+                $found = array_values(array_filter(
+                    $users,
+                    static fn (UserEntity $user): bool => in_array($user->getId(), $criteria->getIds(), true),
+                ));
+
+                return new EntitySearchResult('user', count($found), new UserCollection($found), null, $criteria, $context);
+            },
+        );
+
+        return $repository;
     }
 
     /**
@@ -1041,10 +1255,16 @@ final class BeliqInvoiceRendererTest extends TestCase
         $currency->setId(Uuid::randomHex());
         $currency->setIsoCode('EUR');
 
+        $salesChannel = new SalesChannelEntity();
+        $salesChannel->setId(Uuid::randomHex());
+        $salesChannel->setUniqueIdentifier($salesChannel->getId());
+        $salesChannel->setName('Storefront');
+
         $order = new OrderEntity();
         $order->setId(Uuid::randomHex());
         $order->setUniqueIdentifier(Uuid::randomHex());
-        $order->setSalesChannelId(Uuid::randomHex());
+        $order->setSalesChannelId($salesChannel->getId());
+        $order->setSalesChannel($salesChannel);
         $order->setOrderNumber($number);
         $order->setLanguageId(Defaults::LANGUAGE_SYSTEM);
         $order->setOrderDateTime(new \DateTimeImmutable('2026-06-30T10:00:00+00:00'));

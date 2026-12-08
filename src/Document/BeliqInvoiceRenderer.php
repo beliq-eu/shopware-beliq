@@ -81,6 +81,7 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
         private readonly InvoiceMapper $mapper,
         private readonly InvoiceDocumentLookup $documents,
         private readonly DeliveryShippedDates $shippedDates,
+        private readonly InvoiceDayZones $zones,
         private readonly IssuedInvoiceNumbers $issuedNumbers,
         private readonly LockFactory $locks,
         private readonly LoggerInterface $logger,
@@ -129,7 +130,11 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
                 $source = $this->adapter->toSourceOrder(
                     $order,
                     $config,
-                    fn (array $deliveryIds): array => $this->shippedDates->forDeliveries($deliveryIds, $context),
+                    fn (array $deliveryIds): array => $this->shippedDates->forDeliveries(
+                        $deliveryIds,
+                        $this->zones->ofSalesChannel($order),
+                        $context,
+                    ),
                 );
 
                 $body = $this->mapper->toGenerateBody(
@@ -138,7 +143,7 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
                     $config->effectiveOutput(),
                     $config->effectiveProfile(),
                 );
-                $issueDate = $this->issueDate($operation);
+                $issueDate = $this->issueDate($operation, $order, $context);
 
                 // The admin's create-document dialog asks for a preview before the
                 // merchant creates the document. A beliq generate counts toward the
@@ -209,8 +214,8 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
 
                 $isPdf = str_contains($generated['contentType'], 'pdf');
                 // The 6.7 signature. 6.6 has a leading `string $html` parameter, so
-                // these positional arguments are a TypeError there; composer.json
-                // pins ~6.7.0 for that reason.
+                // these positional arguments are a TypeError there; composer.json's
+                // 6.7 floor rules 6.6 out.
                 $result->addSuccess($orderId, new RenderedDocument(
                     $documentNumber,
                     'invoice-' . $documentNumber,
@@ -234,34 +239,46 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
 
     /**
      * The issue date (BT-2) is the day the document is made, as on Shopware's own
-     * invoice: the date the create dialog sends, else the clock's now. The day is
-     * taken in UTC, as Shopware stores its dates; the dialog's date picker
-     * (mt-datepicker, whose timeZone defaults to UTC) shows and returns UTC days.
+     * invoice: the date the create dialog sends, else the clock's now. An instant
+     * becomes a day in the zone InvoiceDayZones gives it: the creating admin
+     * user's profile zone for the dialog's date, the sales channel's business
+     * time zone for the clock.
      */
-    private function issueDate(DocumentGenerateOperation $operation): string
+    private function issueDate(DocumentGenerateOperation $operation, OrderEntity $order, Context $context): string
     {
         $date = $operation->getConfig()['documentDate'] ?? null;
-        $at = $date === null ? $this->clock->now() : self::documentDate($date);
+        if ($date === null) {
+            return $this->clock->now()->setTimezone($this->zones->ofSalesChannel($order))->format('Y-m-d');
+        }
 
-        return $at->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d');
+        $documentDate = self::documentDate($date);
+        if (is_string($documentDate)) {
+            return $documentDate;
+        }
+
+        return $documentDate->setTimezone($this->zones->ofDocumentDate($order, $context))->format('Y-m-d');
     }
 
     /**
      * A documentDate in the shapes Shopware writes, which start with the day:
-     * the date picker's ISO 8601 string and the storage format. A day that does
-     * not exist (2026-11-31) and a relative phrase (`tomorrow`) are refused,
-     * which \DateTimeImmutable alone would roll over or work out.
+     * the date picker's ISO 8601 string and the storage format, whose time
+     * without an offset is UTC. A plain day names the day in any zone, so it
+     * is returned as it is. A day that does not exist (2026-11-31) and a
+     * relative phrase (`tomorrow`) are refused, which \DateTimeImmutable alone
+     * would roll over or work out.
+     *
+     * @return string|\DateTimeImmutable the plain day, or the instant
      */
-    private static function documentDate(mixed $date): \DateTimeImmutable
+    private static function documentDate(mixed $date): string|\DateTimeImmutable
     {
-        if (is_string($date) && preg_match('/^(\d{4}-\d{2}-\d{2})(?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/D', $date, $match) === 1) {
+        if (is_string($date) && preg_match('/^(\d{4}-\d{2}-\d{2})((?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)?)$/D', $date, $match) === 1) {
             try {
-                $at = new \DateTimeImmutable($date);
+                $at = new \DateTimeImmutable($date, new \DateTimeZone('UTC'));
             } catch (\Exception) {
                 $at = null;
             }
             if ($at !== null && $at->format('Y-m-d') === $match[1]) {
-                return $at;
+                return $match[2] === '' ? $match[1] : $at;
             }
         }
 
@@ -306,7 +323,8 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
      * The order carried on the state-change event has only a shallow association
      * set. The adapter reads the billing address (with its country), the line
      * items, the customer account type, the currency and the deliveries' shipping
-     * method, so the order is reloaded with those associations before mapping.
+     * method, and InvoiceDayZones reads the sales channel, so the order is
+     * reloaded with those associations before mapping.
      *
      * The reload puts the order's language first in the Context's language chain,
      * as Shopware's own InvoiceRenderer does, so the shipping method's name comes
@@ -335,6 +353,7 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
         $criteria->addAssociation('currency');
         $criteria->addAssociation('deliveries.shippingMethod');
         $criteria->addAssociation('deliveries.shippingOrderAddress.country');
+        $criteria->addAssociation('salesChannel');
 
         return $this->orderRepository->search($criteria, $orderContext)->getEntities()->first();
     }

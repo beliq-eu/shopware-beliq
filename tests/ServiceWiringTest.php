@@ -36,6 +36,7 @@ final class ServiceWiringTest extends TestCase
         'order.repository' => EntityRepository::class,
         'document.repository' => EntityRepository::class,
         'state_machine_history.repository' => EntityRepository::class,
+        'user.repository' => EntityRepository::class,
         'scheduled_task.repository' => EntityRepository::class,
     ];
 

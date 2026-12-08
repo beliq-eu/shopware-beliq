@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- The issue date (BT-2) and the actual delivery date (BT-72) are days in the
+  time zone the merchant set in Shopware. A date picked in the create dialog is
+  read in the creating admin user's profile time zone, where the dialog's date
+  picker works. The day of an automatic create, a `documentDate` an
+  integration sends, and BT-72 are read in the business time zone of the
+  order's sales channel, and are UTC days while that field is empty. A plain day (`2026-11-20`) as `documentDate` is that day. Up
+  to 0.2.14 the plugin read every date as a UTC day, so in a shop away from UTC
+  a date picked, or an automatic create made, between local and UTC midnight
+  got the day before or after. A time zone that PHP does not know stops the
+  create before the generate call, with a failure that names the field.
+- Requires Shopware 6.7.13 or a later 6.7 release (`shopware/core`
+  `~6.7.13`). 6.7.13 is the first with a business time zone on the sales
+  channel. A store on 6.7.0 to
+  6.7.12 stays on 0.2.14.
+
 ## 0.2.14 (2026-11-26)
 
 - The issue date (BT-2) of a beliq document is the day it is created, as a UTC

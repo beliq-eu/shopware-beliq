@@ -19,6 +19,10 @@ services:
         arguments:
             - '@state_machine_history.repository'
 
+    Beliq\Shopware\Document\InvoiceDayZones:
+        arguments:
+            - '@user.repository'
+
     Beliq\Shopware\Document\IssuedInvoiceNumbers:
         arguments:
             - '@Doctrine\DBAL\Connection'
@@ -31,6 +35,7 @@ services:
             - '@Beliq\Shopware\Service\InvoiceMapper'
             - '@Beliq\Shopware\Document\InvoiceDocumentLookup'
             - '@Beliq\Shopware\Document\DeliveryShippedDates'
+            - '@Beliq\Shopware\Document\InvoiceDayZones'
             - '@Beliq\Shopware\Document\IssuedInvoiceNumbers'
             - '@lock.factory'
             - '@logger'
