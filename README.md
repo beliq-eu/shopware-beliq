@@ -280,8 +280,8 @@ table of issued invoice numbers and the custom field set.
 
 ## Requirements
 
-- Shopware 6.7.13 or newer, the first version with a business time zone on the
-  sales channel. 6.6 is not supported: the document renderer targets the 6.7
+- Shopware 6.7.13 or a later 6.7 release. 6.7.13 is the first with a business
+  time zone on the sales channel. 6.6 is not supported: the document renderer targets the 6.7
   `RenderedDocument` constructor, which dropped a leading parameter 6.6 still has.
 - PHP 8.2 or newer with the `curl` and `json` extensions.
 - A beliq account and API key. The free tier is enough to evaluate the plugin.

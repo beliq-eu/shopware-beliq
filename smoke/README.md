@@ -75,7 +75,7 @@ BELIQ_API_KEY=... BELIQ_BASE_URL=https://api.beliq.eu ./run.sh
 ```
 
 `BELIQ_BASE_URL` is resolved inside the container, so an API on this machine is
-`http://host.docker.internal:<port>`. One run makes 15 generate and 6 validate
+`http://host.docker.internal:<port>`. One run makes 22 generate and 7 validate
 calls with the key.
 
 ```bash

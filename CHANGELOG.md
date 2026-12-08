@@ -12,8 +12,9 @@
   a date picked, or an automatic create made, between local and UTC midnight
   got the day before or after. A time zone that PHP does not know stops the
   create before the generate call, with a failure that names the field.
-- Requires Shopware 6.7.13 or newer (`shopware/core` `~6.7.13`), the first
-  version with a business time zone on the sales channel. A store on 6.7.0 to
+- Requires Shopware 6.7.13 or a later 6.7 release (`shopware/core`
+  `~6.7.13`). 6.7.13 is the first with a business time zone on the sales
+  channel. A store on 6.7.0 to
   6.7.12 stays on 0.2.14.
 
 ## 0.2.14 (2026-11-26)
