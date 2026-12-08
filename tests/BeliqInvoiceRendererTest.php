@@ -487,6 +487,41 @@ final class BeliqInvoiceRendererTest extends TestCase
         self::assertSame([null, ['id' => 'SW10042']], $references);
     }
 
+    public function testTwoOrdersCreatingAtOnceTakeDifferentNumbers(): void
+    {
+        // Order A-1 creates its second document while order A-1-2 creates its
+        // first: A-1's generate call runs A-1-2's create. Each order has its own
+        // lock, and both orders' next number is in A-1-2's form.
+        $numbers = NumberDatabase::connect();
+        $locks = new LockFactory(new InMemoryStore());
+        $ok = ['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']];
+        $first = $this->businessOrder('A-1');
+        $second = $this->businessOrder('A-1-2');
+
+        $secondHttp = new FakeHttpClient($ok);
+        $secondRenderer = $this->renderer($second, $this->config('zugferd', 'xml'), $secondHttp, locks: $locks, numbers: $numbers, otherOrders: ['A-1']);
+        $secondResult = null;
+        $firstHttp = new FakeHttpClient($ok, function () use ($secondRenderer, $second, &$secondResult): void {
+            $secondResult = $secondRenderer->render([$second->getId() => $this->operation($second->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+        });
+        $firstResult = $this->renderer($first, $this->config('zugferd', 'xml'), $firstHttp, existingNumbers: ['A-1'], locks: $locks, numbers: $numbers)
+            ->render([$first->getId() => $this->operation($first->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        $sent = static fn (FakeHttpClient $http): array => array_map(
+            static fn (array $call): mixed => json_decode((string) $call['body'], true)['invoice']['number'],
+            $http->calls,
+        );
+        self::assertSame(
+            ['A-1-2', 'A-1-2-2'],
+            [$firstResult->getOrderSuccess($first->getId())?->getNumber(), $secondResult?->getOrderSuccess($second->getId())?->getNumber()],
+        );
+        self::assertSame([['A-1-2'], ['A-1-2-2']], [$sent($firstHttp), $sent($secondHttp)]);
+        self::assertSame(
+            [['number' => 'A-1-2', 'order_id' => $first->getId()], ['number' => 'A-1-2-2', 'order_id' => $second->getId()]],
+            self::issuedRows($numbers),
+        );
+    }
+
     public function testTheOrdersNumberLockIsHeldThroughTheGenerateCall(): void
     {
         $order = $this->businessOrder('SW10042');
