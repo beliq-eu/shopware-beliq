@@ -17,8 +17,9 @@ use Shopware\Core\System\StateMachine\Aggregation\StateMachineHistory\StateMachi
  * the "shipped" state is the one record that the goods left.
  *
  * Shopware's delivery state machine has a transition from shipped to shipped,
- * which does not ship the goods again, so it does not count. A day is a UTC
- * date, the basis the invoice's issue date is read on.
+ * which does not ship the goods again, so it does not count. A day is the date
+ * in the zone the caller gives, the zone of the sales channel's days
+ * (InvoiceDayZones::ofSalesChannel).
  */
 final class DeliveryShippedDates
 {
@@ -34,7 +35,7 @@ final class DeliveryShippedDates
      *
      * @return array<string, list<string>> per delivery id, the Y-m-d dates it was set to shipped
      */
-    public function forDeliveries(array $deliveryIds, Context $context): array
+    public function forDeliveries(array $deliveryIds, \DateTimeZone $zone, Context $context): array
     {
         if ($deliveryIds === []) {
             return [];
@@ -60,7 +61,7 @@ final class DeliveryShippedDates
                 continue;
             }
             $date = \DateTimeImmutable::createFromInterface($createdAt)
-                ->setTimezone(new \DateTimeZone('UTC'))
+                ->setTimezone($zone)
                 ->format('Y-m-d');
             $dates[$entry->getReferencedId()][$date] = true;
         }

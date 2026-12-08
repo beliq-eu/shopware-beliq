@@ -112,7 +112,8 @@ An invoice in category `K` carries the deliver-to country (BT-80, BR-IC-12),
 the country of the order's shipping address, and the actual delivery date
 (BT-72, BR-IC-11). Shopware records no delivery date, so the plugin takes the
 day the order's delivery was set to "Shipped", from Shopware's state history,
-as a UTC date. An order whose delivery was never set to shipped when the
+in the sales channel's business time zone (see "Invoice dates and time zones"
+below). An order whose delivery was never set to shipped when the
 invoice is created gets no invoice: under the trigger "Payment is marked
 paid", an order paid before it ships stops at payment, and you create the
 document by hand once it has shipped. A delivery set to shipped and later
@@ -176,9 +177,10 @@ issue date from version 0.2.14 on. The invoice type (BT-3) stays 380, so the
 buyer then holds two invoices for one order: cancel the earlier one yourself.
 With a bank account set, the payment reference stays the order number.
 
-The issue date (BT-2) of each beliq document is the day it is created, as a
-UTC day: the document date of the create dialog, or the day of the automatic
-create. It is not the order date.
+The issue date (BT-2) of each beliq document is the day it is created: the
+document date of the create dialog, or the day of the automatic create, in a
+time zone you set (see "Invoice dates and time zones" below). It is not the
+order date.
 
 The plugin records each number it issues in its own table, so a number stays
 used on every order after you delete its document: the buyer may hold that
@@ -193,6 +195,25 @@ servers needs a shared store there.
 The Preview button of that dialog shows a short notice instead of the document:
 each document beliq generates counts toward the documents per month of your
 beliq plan, and a preview would be one.
+
+### Invoice dates and time zones
+
+EN 16931 sets no time zone for an invoice date, so the plugin reads each day in
+a zone you set in Shopware's Administration. It has no time zone setting of its
+own.
+
+- A date you pick in the create dialog is read in your admin user's profile
+  time zone, because the dialog's date picker works in that zone.
+- The day of an automatic create, a document date that an integration sends
+  through the Admin API, and the actual delivery date (BT-72) are read in the
+  "Business timezone" of the order's sales channel. While that field is empty,
+  they are UTC days.
+
+Set the sales channel's business time zone, and keep each admin's profile time
+zone equal to it. Shopware's own invoice prints its dates in the business time
+zone, so with two different zones a date you pick can differ by one day
+between the two invoices. A time zone that PHP does not know stops the create
+before the plugin calls beliq, and the failure names the field and its value.
 
 ## When beliq is unavailable
 
@@ -259,7 +280,8 @@ table of issued invoice numbers and the custom field set.
 
 ## Requirements
 
-- Shopware 6.7. 6.6 is not supported: the document renderer targets the 6.7
+- Shopware 6.7.13 or newer, the first version with a business time zone on the
+  sales channel. 6.6 is not supported: the document renderer targets the 6.7
   `RenderedDocument` constructor, which dropped a leading parameter 6.6 still has.
 - PHP 8.2 or newer with the `curl` and `json` extensions.
 - A beliq account and API key. The free tier is enough to evaluate the plugin.
