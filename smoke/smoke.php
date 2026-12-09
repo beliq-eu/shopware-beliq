@@ -262,15 +262,17 @@ function stubGenerateDelay(string $baseUrl, int $ms): void
 }
 
 /**
- * Sends one Admin API request $times at once and waits for all of them.
+ * Sends one Admin API request per body at once and waits for all of them.
+ *
+ * @param list<array<mixed>> $bodies
  *
  * @return list<array{status: int, body: ?array<string, mixed>}>
  */
-function adminAtOnce(string $method, string $path, array $body, int $times): array
+function adminAtOnce(string $method, string $path, array $bodies): array
 {
     $multi = curl_multi_init();
     $handles = [];
-    for ($i = 0; $i < $times; $i++) {
+    foreach ($bodies as $body) {
         $handle = curl_init(SHOP . '/api' . $path);
         curl_setopt_array($handle, [
             CURLOPT_CUSTOMREQUEST => $method,
@@ -1023,7 +1025,7 @@ try {
         stubGenerateDelay($baseUrl, 2000);
     }
     try {
-        $responses = adminAtOnce('POST', '/_action/order/document/' . DOCUMENT_TYPE . '/create', [['orderId' => $order['id']]], 2);
+        $responses = adminAtOnce('POST', '/_action/order/document/' . DOCUMENT_TYPE . '/create', array_fill(0, 2, [['orderId' => $order['id']]]));
     } finally {
         if ($stub) {
             stubGenerateDelay($baseUrl, 0);
@@ -1043,6 +1045,53 @@ try {
     }
 } catch (Throwable $e) {
     check(false, 'the two-creates case raised ' . $e->getMessage());
+}
+
+echo "\n== Case: two creates at once on two orders take different numbers ==\n";
+try {
+    // Order <m> holds <m>, so its next create picks <m>-2. An order renumbered
+    // <m>-2 picks <m>-2 for its first document. Each order has its own lock.
+    $order = placeOrder($shop, $product19, 1, $germanBuyer);
+    transition($order['id'], 'paid');
+    $m = $order['number'];
+    $other = placeOrder($shop, $product19, 1, $germanBuyer);
+    admin('PATCH', '/order/' . $other['id'], ['orderNumber' => $m . '-2']);
+    $generatesBefore = $stub ? stubGenerateCount($baseUrl) : null;
+    if ($stub) {
+        // Without the reservation, both creates pick <m>-2 before either
+        // number is recorded, and one fails with DOCUMENT__NUMBER_ALREADY_EXISTS
+        // or both store <m>-2.
+        stubGenerateDelay($baseUrl, 2000);
+    }
+    try {
+        $responses = adminAtOnce('POST', '/_action/order/document/' . DOCUMENT_TYPE . '/create', [
+            [['orderId' => $order['id']]],
+            [['orderId' => $other['id']]],
+        ]);
+    } finally {
+        if ($stub) {
+            stubGenerateDelay($baseUrl, 0);
+        }
+    }
+    foreach ($responses as $i => $response) {
+        check(
+            $response['status'] === 200 && ($response['body']['errors'] ?? []) === [],
+            'create ' . ($i + 1) . ' succeeds (status ' . $response['status'] . ', ' . json_encode($response['body']['errors'] ?? null) . ')',
+        );
+    }
+    $numbers = array_merge(
+        array_column(beliqDocuments($order['id']), 'documentNumber'),
+        array_column(beliqDocuments($other['id']), 'documentNumber'),
+    );
+    check(
+        count($numbers) === 3 && count(array_unique(array_map('strtolower', $numbers))) === 3,
+        'the two orders hold three different numbers (numbers: ' . implode(', ', $numbers) . ')',
+    );
+    if ($stub) {
+        check(stubGenerateCount($baseUrl) === $generatesBefore + 2, 'the two creates made two generate calls');
+    }
+} catch (Throwable $e) {
+    check(false, 'the two-orders case raised ' . $e->getMessage());
 }
 
 echo "\n== Case: each day in the zone the merchant set ==\n";

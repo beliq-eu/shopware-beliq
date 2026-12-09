@@ -42,7 +42,7 @@ if ($method === 'GET' && $path === '/__smoke/last-generate') {
     return true;
 }
 
-// A delay on each generate answer, so two creates for one order overlap.
+// A delay on each generate answer, so two creates overlap.
 $delayFile = sys_get_temp_dir() . '/beliq-smoke-stub-generate-delay-' . $_SERVER['SERVER_PORT'];
 
 if ($method === 'POST' && $path === '/__smoke/generate-delay') {

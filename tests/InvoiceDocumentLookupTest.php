@@ -15,6 +15,7 @@ use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\Filter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\MultiFilter;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\PrefixFilter;
+use Shopware\Core\Framework\DataAbstractionLayer\Search\IdSearchResult;
 use Shopware\Core\Framework\Uuid\Uuid;
 
 /**
@@ -100,6 +101,18 @@ final class InvoiceDocumentLookupTest extends TestCase
         // Shopware's own invoice can hold the same number: the duplicate check is
         // per document type.
         self::assertSame('10000', $this->nextNumber('10000', [], [], ['10000', '10000-2']));
+    }
+
+    public function testAStoredNumberIsOneABeliqDocumentOfAnyOrderHolds(): void
+    {
+        $lookup = $this->lookup(Uuid::randomHex(), ['10000'], ['A-1-2'], ['10000-2']);
+        $context = Context::createDefaultContext();
+
+        self::assertTrue($lookup->isStored('10000', $context));
+        self::assertTrue($lookup->isStored('a-1-2', $context));
+        // Only Shopware's own invoice holds it.
+        self::assertFalse($lookup->isStored('10000-2', $context));
+        self::assertFalse($lookup->isStored('10000-3', $context));
     }
 
     public function testThePrecedingInvoiceIsTheOrdersHighestNumber(): void
@@ -211,6 +224,22 @@ final class InvoiceDocumentLookupTest extends TestCase
                 }
 
                 return new EntitySearchResult('document', count($entities), new DocumentCollection($entities), null, $criteria, $context);
+            },
+        );
+
+        $repository->method('searchIds')->willReturnCallback(
+            static function (Criteria $criteria, Context $context) use ($documents): IdSearchResult {
+                $rows = [];
+                foreach ($documents as $fields) {
+                    foreach ($criteria->getFilters() as $filter) {
+                        if (!self::passes($filter, $fields)) {
+                            continue 2;
+                        }
+                    }
+                    $rows[] = ['primaryKey' => Uuid::randomHex(), 'data' => []];
+                }
+
+                return new IdSearchResult(count($rows), $rows, $criteria, $context);
             },
         );
 
