@@ -703,6 +703,25 @@ final class BeliqInvoiceRendererTest extends TestCase
         self::assertSame(['id' => 'SW10042', 'issueDate' => '2026-11-20'], $sent['invoice']['precedingInvoiceReference'] ?? null);
     }
 
+    public function testARetryOfAKilledFirstCreateNamesNoPrecedingInvoice(): void
+    {
+        // The order's first create reserved SW10042, and its process was killed
+        // during the generate call.
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        (new IssuedInvoiceNumbers($numbers))->reserve($order->getId(), 'SW10042');
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertSame('SW10042', $result->getOrderSuccess($order->getId())?->getNumber());
+        $sent = json_decode((string) $http->lastCall()['body'], true);
+        self::assertSame('SW10042', $sent['invoice']['number']);
+        self::assertArrayNotHasKey('precedingInvoiceReference', $sent['invoice']);
+        self::assertSame(['SW10042' => IssuedInvoiceNumbers::ISSUED], self::statuses($numbers));
+    }
+
     public function testAnOwnReservedNumberADocumentHoldsIsNotSentAgain(): void
     {
         // SW10042-2's generate call returned and its document was stored, but

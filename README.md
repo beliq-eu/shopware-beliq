@@ -186,11 +186,15 @@ The plugin records each number it issues in its own table, so a number stays
 used on every order after you delete its document: the buyer may hold that
 invoice. An update from version 0.2.11 or earlier records the numbers of the
 beliq documents stored then; a number whose document was deleted before the
-update is not recorded. Two
-creates for one order at once take two numbers: the second waits until the
-first has its number. The wait uses Shopware's lock store (`LOCK_DSN`); the
-default, `flock`, holds on one server only, so a shop that runs on several
-servers needs a shared store there.
+update is not recorded. A create reserves its number in that table before it
+asks beliq for the document, so two orders never send the same number, also
+when one order's number is the other's with a suffix (`10042` and an order
+renumbered `10042-2`). A create stopped while beliq makes its document, because
+its process was killed, leaves the number reserved for its order, and the
+order's next create sends that number again. Two creates for one order at once
+take two numbers: the second waits until the first has its number. The wait
+uses Shopware's lock store (`LOCK_DSN`); the default, `flock`, holds on one
+server only, so a shop that runs on several servers needs a shared store there.
 
 The Preview button of that dialog shows a short notice instead of the document:
 each document beliq generates counts toward the documents per month of your

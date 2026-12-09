@@ -56,6 +56,11 @@ configured reason, and the others carry none. More cases:
   and `<order>-3`. Only a stub run makes the two overlap for sure: it delays
   each generate answer by 2 s. Against the API the case passes without the
   lock whenever the second create starts after the first is stored;
+- a create by hand on an order that holds `<order>`, and at the same time the
+  first create on another order renumbered `<order>-2`, both succeed, and the
+  two orders hold three different numbers. Each order holds only its own lock,
+  so the number's reservation keeps them apart. The stub run overlaps them the
+  same way;
 - with the sales channel's business time zone set to a zone whose day differs
   from the UTC day, the paid transition's document carries that zone's day,
   and a date the admin picks is read in the admin's profile zone (UTC). With
@@ -75,7 +80,7 @@ BELIQ_API_KEY=... BELIQ_BASE_URL=https://api.beliq.eu ./run.sh
 ```
 
 `BELIQ_BASE_URL` is resolved inside the container, so an API on this machine is
-`http://host.docker.internal:<port>`. One run makes 22 generate and 7 validate
+`http://host.docker.internal:<port>`. One run makes 25 generate and 7 validate
 calls with the key.
 
 ```bash
