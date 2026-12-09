@@ -8,6 +8,7 @@ use Beliq\Shopware\Service\CurlHttpClient;
 use Beliq\Shopware\Service\HttpClient;
 use Beliq\Shopware\Service\InvoiceMapper;
 use Beliq\Shopware\Service\OrderAdapter;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Document\Renderer\AbstractDocumentRenderer;
@@ -70,6 +71,12 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
      * RetrySchedule::LATER_ATTEMPT_TIMEOUT_SECONDS (90 s).
      */
     private const NUMBER_LOCK_TTL_SECONDS = 300.0;
+
+    /**
+     * How many numbers a create tries to reserve. Each try is lost only to
+     * another order's create that reserved the same number since the read.
+     */
+    private const RESERVE_ATTEMPTS = 3;
 
     /**
      * @param EntityRepository<OrderCollection> $orderRepository
@@ -163,11 +170,11 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
                     continue;
                 }
 
-                // Two creates for one order at once would read the same numbers
-                // and send the same invoice number; the second would then fail
-                // after a billed generate. The lock is held until the number is
-                // recorded, because the document itself is stored only after
-                // this method returns.
+                // Two creates for one order at once would pick the same number.
+                // The lock keeps them apart until this create's number is marked
+                // issued; Shopware stores the document only after this method
+                // returns. Creates of two orders take different numbers through
+                // the reservation's key.
                 // No release on destruction: after a failed release below, the
                 // destructor would try again and throw outside this method's catch.
                 $lock = $this->locks->createLock(self::NUMBER_LOCK . $order->getId(), self::NUMBER_LOCK_TTL_SECONDS, false);
@@ -175,30 +182,28 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
                     throw new \RuntimeException('The beliq invoice number lock for the order was not acquired.');
                 }
                 try {
-                    $issued = $this->issuedNumbers->inOrderNumberForm($source->number);
-                    $documentNumber = $this->documents->nextNumber($source->number, $issued, $context);
                     $preceding = $this->documents->precedingInvoice(
                         $order->getId(),
                         $source->number,
                         $this->issuedNumbers->ofOrder($order->getId(), $source->number),
                         $context,
                     );
+                    $reused = $this->unansweredNumber($order->getId(), $source->number, $context);
+                    $documentNumber = $reused ?? $this->reserveNextNumber($order->getId(), $source->number, $context);
 
                     $client = new BeliqClient($config->apiKey, $config->baseUrl, $this->http);
-                    $generated = $client->generate(self::withDocumentFields($body, $documentNumber, $issueDate, $preceding));
-
-                    // The generate has counted toward the plan by now, so a failed
-                    // record keeps the document. While the document exists, its
-                    // number is not issued again.
                     try {
-                        $this->issuedNumbers->record($order->getId(), $documentNumber);
+                        $generated = $client->generate(self::withDocumentFields($body, $documentNumber, $issueDate, $preceding));
                     } catch (\Throwable $e) {
-                        $this->logger->error('beliq invoice number not recorded', [
-                            'orderId' => $order->getId(),
-                            'number' => $documentNumber,
-                            'exception' => $e->getMessage(),
-                        ]);
+                        // A reused row can belong to a call still under way on
+                        // another server, so only this create's own row goes.
+                        if ($reused === null) {
+                            $this->releaseNumber($order->getId(), $documentNumber);
+                        }
+
+                        throw $e;
                     }
+                    $this->markIssued($order->getId(), $documentNumber);
                 } finally {
                     // A lock store that expires locks frees it after the TTL, so a
                     // failed release does not cost the merchant the document.
@@ -235,6 +240,83 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
     public function getDecorated(): AbstractDocumentRenderer
     {
         throw new DecorationPatternException(self::class);
+    }
+
+    /**
+     * The order's own reserved number whose generate call never answered,
+     * because its process was killed. Sending it again makes the repeat the same
+     * request, which beliq does not charge again inside 15 minutes
+     * (RetrySchedule). A reserved number a document holds was issued without
+     * being marked, so it is not sent again.
+     */
+    private function unansweredNumber(string $orderId, string $orderNumber, Context $context): ?string
+    {
+        foreach ($this->issuedNumbers->reservedOfOrder($orderId, $orderNumber) as $reserved) {
+            if (!$this->documents->isStored($reserved, $context)) {
+                return $reserved;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The next free number, reserved through the table's key. When another
+     * order reserved it since the read, the numbers are read again, up to
+     * RESERVE_ATTEMPTS times, before any generate call is made.
+     */
+    private function reserveNextNumber(string $orderId, string $orderNumber, Context $context): string
+    {
+        for ($attempt = 1; $attempt <= self::RESERVE_ATTEMPTS; ++$attempt) {
+            $number = $this->documents->nextNumber($orderNumber, $this->issuedNumbers->inOrderNumberForm($orderNumber), $context);
+            try {
+                $this->issuedNumbers->reserve($orderId, $number);
+
+                return $number;
+            } catch (UniqueConstraintViolationException) {
+            }
+        }
+
+        throw new \RuntimeException(\sprintf(
+            'No beliq invoice number reserved for order %s: other orders reserved each of the %d numbers read.',
+            $orderNumber,
+            self::RESERVE_ATTEMPTS,
+        ));
+    }
+
+    /**
+     * A failed generate call frees its number, as no invoice was made under it.
+     * A failed delete leaves the number used, and the generate's error stands.
+     */
+    private function releaseNumber(string $orderId, string $number): void
+    {
+        try {
+            $this->issuedNumbers->release($orderId, $number);
+        } catch (\Throwable $e) {
+            $this->logger->error('beliq invoice number not released', [
+                'orderId' => $orderId,
+                'number' => $number,
+                'exception' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * The generate has counted toward the plan by now, so a failed update keeps
+     * the document. Its row stays reserved, and a later create of the order
+     * sends the number again unless a document holds it by then.
+     */
+    private function markIssued(string $orderId, string $number): void
+    {
+        try {
+            $this->issuedNumbers->markIssued($orderId, $number);
+        } catch (\Throwable $e) {
+            $this->logger->error('beliq invoice number not marked issued', [
+                'orderId' => $orderId,
+                'number' => $number,
+                'exception' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

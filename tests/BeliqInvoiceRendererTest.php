@@ -8,6 +8,7 @@ use Beliq\Shopware\Document\DeliveryShippedDates;
 use Beliq\Shopware\Document\InvoiceDayZones;
 use Beliq\Shopware\Document\InvoiceDocumentLookup;
 use Beliq\Shopware\Document\IssuedInvoiceNumbers;
+use Beliq\Shopware\Exception\BeliqApiException;
 use Beliq\Shopware\Exception\MissingOrderDataException;
 use Beliq\Shopware\Service\InvoiceMapper;
 use Beliq\Shopware\Service\OrderAdapter;
@@ -47,6 +48,8 @@ use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\EntitySearchResult;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\EqualsFilter;
+use Shopware\Core\Framework\DataAbstractionLayer\Search\Filter\OrFilter;
+use Shopware\Core\Framework\DataAbstractionLayer\Search\IdSearchResult;
 use Shopware\Core\Framework\Uuid\Uuid;
 use Shopware\Core\System\Country\CountryEntity;
 use Shopware\Core\System\Currency\CurrencyEntity;
@@ -337,9 +340,8 @@ final class BeliqInvoiceRendererTest extends TestCase
         $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
         $order = $this->businessOrder('SW10042');
         $numbers = NumberDatabase::connect();
-        $issued = new IssuedInvoiceNumbers($numbers);
-        $issued->record($order->getId(), 'SW10042');
-        $issued->record($order->getId(), 'SW10042-2');
+        NumberDatabase::issued($numbers, $order->getId(), 'SW10042');
+        NumberDatabase::issued($numbers, $order->getId(), 'SW10042-2');
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, existingNumbers: ['SW10042'], numbers: $numbers, issueDates: ['SW10042' => '2026-11-20'])
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -356,7 +358,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
         $order = $this->businessOrder('A-1-2');
         $numbers = NumberDatabase::connect();
-        (new IssuedInvoiceNumbers($numbers))->record(Uuid::randomHex(), 'A-1-2');
+        NumberDatabase::issued($numbers, Uuid::randomHex(), 'A-1-2');
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers, otherOrders: ['A-1', 'A-1-2'], issueDates: ['A-1-2' => '2026-11-20'])
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -433,7 +435,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $order = $this->businessOrder('SW10042');
         // SW10042 was issued, then its document was deleted. The buyer may hold it.
         $numbers = NumberDatabase::connect();
-        (new IssuedInvoiceNumbers($numbers))->record($order->getId(), 'SW10042');
+        NumberDatabase::issued($numbers, $order->getId(), 'SW10042');
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -453,7 +455,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $order = $this->businessOrder('A-1-2');
         // Order A-1 issued A-1-2 for its second document, which was deleted since.
         $numbers = NumberDatabase::connect();
-        (new IssuedInvoiceNumbers($numbers))->record(Uuid::randomHex(), 'A-1-2');
+        NumberDatabase::issued($numbers, Uuid::randomHex(), 'A-1-2');
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -563,12 +565,46 @@ final class BeliqInvoiceRendererTest extends TestCase
         self::assertTrue($locks->createLock(BeliqInvoiceRenderer::NUMBER_LOCK . $order->getId())->acquire(false));
     }
 
-    public function testAFailedRecordKeepsTheBilledDocument(): void
+    public function testANumberTheTableRefusesEndsTheCreateBeforeTheGenerateCall(): void
     {
         $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
         $order = $this->businessOrder('SW10042');
         $numbers = NumberDatabase::connect();
         $numbers->executeStatement("CREATE TRIGGER refuse BEFORE INSERT ON beliq_invoice_number BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        $locks = new LockFactory(new InMemoryStore());
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, locks: $locks, numbers: $numbers)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertNotNull($result->getOrderError($order->getId()));
+        self::assertSame([], $http->calls);
+        self::assertTrue($locks->createLock(BeliqInvoiceRenderer::NUMBER_LOCK . $order->getId())->acquire(false));
+    }
+
+    public function testAFailedReleaseKeepsTheGeneratesError(): void
+    {
+        $http = new FakeHttpClient(['status' => 422, 'body' => '{"error":{"code":"VALIDATION","message":"bad"}}', 'headers' => ['content-type' => 'application/json']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        $numbers->executeStatement("CREATE TRIGGER refuse BEFORE DELETE ON beliq_invoice_number BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        $logger = self::recordingLogger();
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers, logger: $logger)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        $error = $result->getOrderError($order->getId());
+        self::assertInstanceOf(BeliqApiException::class, $error);
+        self::assertSame('VALIDATION', $error->apiCode);
+        self::assertSame(['beliq invoice number not released'], $logger->messages);
+        self::assertSame(['SW10042' => IssuedInvoiceNumbers::RESERVED], self::statuses($numbers));
+    }
+
+    public function testAFailedMarkKeepsTheBilledDocument(): void
+    {
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        $numbers->executeStatement("CREATE TRIGGER refuse BEFORE UPDATE ON beliq_invoice_number BEGIN SELECT RAISE(ABORT, 'refused'); END");
         $logger = self::recordingLogger();
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers, logger: $logger)
@@ -576,7 +612,113 @@ final class BeliqInvoiceRendererTest extends TestCase
 
         self::assertNull($result->getOrderError($order->getId()));
         self::assertSame('SW10042', $result->getOrderSuccess($order->getId())?->getNumber());
-        self::assertSame(['beliq invoice number not recorded'], $logger->messages);
+        self::assertSame(['beliq invoice number not marked issued'], $logger->messages);
+        self::assertSame(['SW10042' => IssuedInvoiceNumbers::RESERVED], self::statuses($numbers));
+    }
+
+    public function testAFailedGenerateUnderAReusedNumberKeepsItsRow(): void
+    {
+        // With a lock store per server, the reserved row can belong to a call
+        // still under way on another server.
+        $http = new FakeHttpClient(['status' => 422, 'body' => '{"error":{"code":"VALIDATION","message":"bad"}}', 'headers' => ['content-type' => 'application/json']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        (new IssuedInvoiceNumbers($numbers))->reserve($order->getId(), 'SW10042');
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertNotNull($result->getOrderError($order->getId()));
+        self::assertSame('SW10042', json_decode((string) $http->lastCall()['body'], true)['invoice']['number']);
+        self::assertSame(['SW10042' => IssuedInvoiceNumbers::RESERVED], self::statuses($numbers));
+    }
+
+    public function testAnotherOrderReservingThePickedNumberFirstMakesTheCreateTakeTheNext(): void
+    {
+        // Between this create's read of the numbers and its reservation, another
+        // order's create reserves the number it picked.
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        $planted = self::planting($numbers, ['SW10042']);
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers, duringNumberSearch: $planted)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertSame('SW10042-2', $result->getOrderSuccess($order->getId())?->getNumber());
+        self::assertCount(1, $http->calls);
+        self::assertSame('SW10042-2', json_decode((string) $http->lastCall()['body'], true)['invoice']['number']);
+        self::assertSame(
+            ['number' => 'SW10042-2', 'order_id' => $order->getId()],
+            array_values(array_filter(self::issuedRows($numbers), static fn (array $row): bool => $row['order_id'] === $order->getId()))[0] ?? null,
+        );
+    }
+
+    public function testThreeNumbersLostToOtherOrdersEndTheCreateWithoutAGenerateCall(): void
+    {
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        $planted = self::planting($numbers, ['SW10042', 'SW10042-2', 'SW10042-3', 'SW10042-4']);
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, numbers: $numbers, duringNumberSearch: $planted)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertNull($result->getOrderSuccess($order->getId()));
+        self::assertNotNull($result->getOrderError($order->getId()));
+        self::assertSame([], $http->calls);
+        self::assertSame(['SW10042', 'SW10042-2', 'SW10042-3'], array_column(self::issuedRows($numbers), 'number'));
+    }
+
+    public function testARetryAfterAGenerateWhoseProcessWasKilledSendsTheSameRequest(): void
+    {
+        // The order holds SW10042. A create reserves SW10042-2, and its process is
+        // killed during the generate call: the table stays as it was then.
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        $atKill = null;
+        $killed = new FakeHttpClient(
+            ['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']],
+            static function () use ($numbers, &$atKill): void {
+                $atKill = $numbers->fetchAllAssociative('SELECT * FROM ' . IssuedInvoiceNumbers::TABLE);
+            },
+        );
+        $this->renderer($order, $this->config('zugferd', 'xml'), $killed, existingNumbers: ['SW10042'], numbers: $numbers, issueDates: ['SW10042' => '2026-11-20'])
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        $afterKill = NumberDatabase::connect();
+        foreach ($atKill ?? [] as $row) {
+            $afterKill->insert(IssuedInvoiceNumbers::TABLE, $row);
+        }
+        self::assertSame(['SW10042-2' => IssuedInvoiceNumbers::RESERVED], self::statuses($afterKill));
+        $retry = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $retry, existingNumbers: ['SW10042'], numbers: $afterKill, issueDates: ['SW10042' => '2026-11-20'])
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertSame('SW10042-2', $result->getOrderSuccess($order->getId())?->getNumber());
+        self::assertSame(['SW10042-2' => IssuedInvoiceNumbers::ISSUED], self::statuses($afterKill));
+        self::assertSame($killed->lastCall()['body'], $retry->lastCall()['body']);
+        $sent = json_decode((string) $retry->lastCall()['body'], true);
+        self::assertSame('SW10042-2', $sent['invoice']['number']);
+        self::assertSame(['id' => 'SW10042', 'issueDate' => '2026-11-20'], $sent['invoice']['precedingInvoiceReference'] ?? null);
+    }
+
+    public function testAnOwnReservedNumberADocumentHoldsIsNotSentAgain(): void
+    {
+        // SW10042-2's generate call returned and its document was stored, but
+        // its row was not marked issued.
+        $http = new FakeHttpClient(['status' => 200, 'body' => '<x/>', 'headers' => ['content-type' => 'application/xml']]);
+        $order = $this->businessOrder('SW10042');
+        $numbers = NumberDatabase::connect();
+        NumberDatabase::issued($numbers, $order->getId(), 'SW10042');
+        (new IssuedInvoiceNumbers($numbers))->reserve($order->getId(), 'SW10042-2');
+
+        $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http, existingNumbers: ['SW10042', 'SW10042-2'], numbers: $numbers)
+            ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
+
+        self::assertSame('SW10042-3', $result->getOrderSuccess($order->getId())?->getNumber());
+        $sent = json_decode((string) $http->lastCall()['body'], true);
+        self::assertSame(['id' => 'SW10042-2'], $sent['invoice']['precedingInvoiceReference'] ?? null);
     }
 
     public function testAFailedLockReleaseKeepsTheBilledDocument(): void
@@ -986,6 +1128,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         array $otherOrders = [],
         ?ClockInterface $clock = null,
         array $userZones = [],
+        ?\Closure $duringNumberSearch = null,
     ): BeliqInvoiceRenderer {
         if ($orderRepository === null) {
             $orderRepository = $this->createMock(EntityRepository::class);
@@ -1006,7 +1149,7 @@ final class BeliqInvoiceRendererTest extends TestCase
             $configProvider,
             new OrderAdapter(),
             new InvoiceMapper(),
-            $this->lookup($order->getId(), $existingNumbers, $issueDates, $otherOrders),
+            $this->lookup($order->getId(), $existingNumbers, $issueDates, $otherOrders, $duringNumberSearch),
             $this->shippedDates($shipped),
             new InvoiceDayZones($this->users($userZones)),
             new IssuedInvoiceNumbers($numbers ?? NumberDatabase::connect()),
@@ -1149,7 +1292,7 @@ final class BeliqInvoiceRendererTest extends TestCase
      * @param array<string, string> $issueDates by number, the issue date a document recorded
      * @param list<string> $otherOrders beliq documents on another order
      */
-    private function lookup(string $orderId, array $numbers, array $issueDates = [], array $otherOrders = []): InvoiceDocumentLookup
+    private function lookup(string $orderId, array $numbers, array $issueDates = [], array $otherOrders = [], ?\Closure $duringNumberSearch = null): InvoiceDocumentLookup
     {
         $documents = [];
         foreach ([[$numbers, $orderId], [$otherOrders, Uuid::randomHex()]] as [$list, $documentOrderId]) {
@@ -1168,19 +1311,35 @@ final class BeliqInvoiceRendererTest extends TestCase
             }
         }
 
+        $filtered = static function (Criteria $criteria) use ($documents): array {
+            foreach ($criteria->getFilters() as $filter) {
+                if ($filter instanceof EqualsFilter && $filter->getField() === 'orderId') {
+                    $documents = array_filter($documents, static fn (DocumentEntity $document): bool => $document->getOrderId() === $filter->getValue());
+                }
+                if ($filter instanceof EqualsFilter && $filter->getField() === 'documentNumber') {
+                    $documents = array_filter($documents, static fn (DocumentEntity $document): bool => strcasecmp((string) $document->getDocumentNumber(), (string) $filter->getValue()) === 0);
+                }
+            }
+
+            return array_values($documents);
+        };
+
         $documentRepository = $this->createMock(EntityRepository::class);
         $documentRepository->method('search')->willReturnCallback(
-            static function (Criteria $criteria, Context $context) use ($documents): EntitySearchResult {
-                foreach ($criteria->getFilters() as $filter) {
-                    if ($filter instanceof EqualsFilter && $filter->getField() === 'orderId') {
-                        $documents = array_values(array_filter(
-                            $documents,
-                            static fn (DocumentEntity $document): bool => $document->getOrderId() === $filter->getValue(),
-                        ));
-                    }
+            static function (Criteria $criteria, Context $context) use ($filtered, $duringNumberSearch): EntitySearchResult {
+                if ($duringNumberSearch !== null && array_filter($criteria->getFilters(), static fn ($filter): bool => $filter instanceof OrFilter) !== []) {
+                    $duringNumberSearch();
                 }
+                $found = $filtered($criteria);
 
-                return new EntitySearchResult('document', count($documents), new DocumentCollection($documents), null, $criteria, $context);
+                return new EntitySearchResult('document', count($found), new DocumentCollection($found), null, $criteria, $context);
+            },
+        );
+        $documentRepository->method('searchIds')->willReturnCallback(
+            static function (Criteria $criteria, Context $context) use ($filtered): IdSearchResult {
+                $rows = array_map(static fn (DocumentEntity $document): array => ['primaryKey' => $document->getId(), 'data' => []], $filtered($criteria));
+
+                return new IdSearchResult(count($rows), $rows, $criteria, $context);
             },
         );
 
@@ -1209,6 +1368,32 @@ final class BeliqInvoiceRendererTest extends TestCase
             static fn (array $row): array => ['number' => $row['number'], 'order_id' => Uuid::fromBytesToHex($row['order_id'])],
             $numbers->fetchAllAssociative('SELECT number, order_id FROM ' . IssuedInvoiceNumbers::TABLE . ' ORDER BY number'),
         );
+    }
+
+    /**
+     * @return array<string, string> the status of each number
+     */
+    private static function statuses(Connection $numbers): array
+    {
+        /** @var array<string, string> */
+        return $numbers->fetchAllKeyValue('SELECT number, status FROM ' . IssuedInvoiceNumbers::TABLE . ' ORDER BY number');
+    }
+
+    /**
+     * Reserves the next of the numbers for another order on each number search,
+     * as another order's create would between this create's read and its
+     * reservation.
+     *
+     * @param list<string> $planted
+     */
+    private static function planting(Connection $numbers, array $planted): \Closure
+    {
+        return static function () use ($numbers, &$planted): void {
+            $number = array_shift($planted);
+            if ($number !== null) {
+                (new IssuedInvoiceNumbers($numbers))->reserve(Uuid::randomHex(), $number);
+            }
+        };
     }
 
     /**

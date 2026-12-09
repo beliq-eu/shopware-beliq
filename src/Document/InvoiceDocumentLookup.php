@@ -43,9 +43,10 @@ final class InvoiceDocumentLookup
      * merchant deletes an earlier document. A number in neither form is never
      * handed out, so it does not count.
      *
-     * `$issued` holds the issued numbers in these forms, of any order
-     * (IssuedInvoiceNumbers). They count as documents do, so a number stays used
-     * after its document is deleted: the buyer may hold that invoice.
+     * `$issued` holds the issued numbers in these forms, of any order, reserved
+     * or issued (IssuedInvoiceNumbers). They count as documents do, so a number
+     * stays used after its document is deleted, because the buyer may hold that
+     * invoice, and while another create has it reserved.
      *
      * The numbers are read from the beliq documents of every order, because
      * Shopware's duplicate check spans them all: with dashes in the order number
@@ -83,11 +84,9 @@ final class InvoiceDocumentLookup
      * documents and the numbers issued for the order (`$issued`). A number whose
      * document was deleted still counts, because the buyer may hold that invoice.
      * Null before the order's first beliq document. A number in neither of the
-     * order's forms, issued before the order was renumbered, is not named. A
-     * number recorded for a create whose document Shopware then failed to store
-     * is named too, though the buyer never got that invoice: the renderer
-     * records the number before Shopware stores the document, so the two look
-     * the same here.
+     * order's forms, issued before the order was renumbered, is not named.
+     * `$issued` leaves out reserved numbers: their generate call never
+     * answered, so no buyer holds that invoice.
      *
      * The issue date is the one its document recorded under
      * BeliqInvoiceRenderer::ISSUE_DATE_CONFIG, and null when there is none: a
@@ -126,6 +125,20 @@ final class InvoiceDocumentLookup
         }
 
         return $preceding;
+    }
+
+    /**
+     * Whether a beliq document of any order holds the number. Shopware refuses
+     * a second document under it.
+     */
+    public function isStored(string $number, Context $context): bool
+    {
+        $criteria = new Criteria();
+        $criteria->addFilter(new EqualsFilter('documentType.technicalName', BeliqInvoiceRenderer::TYPE));
+        $criteria->addFilter(new EqualsFilter('documentNumber', $number));
+        $criteria->setLimit(1);
+
+        return $this->documentRepository->searchIds($criteria, $context)->firstId() !== null;
     }
 
     /**
