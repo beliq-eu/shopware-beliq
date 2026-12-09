@@ -262,8 +262,8 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
 
     /**
      * The next free number, reserved through the table's key. When another
-     * order reserved it since the read, the numbers are read again, up to
-     * RESERVE_ATTEMPTS times, before any generate call is made.
+     * order reserved it since the read, the numbers are read again. After
+     * RESERVE_ATTEMPTS reads in all, the create fails before any generate call.
      */
     private function reserveNextNumber(string $orderId, string $orderNumber, Context $context): string
     {

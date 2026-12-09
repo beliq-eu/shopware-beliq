@@ -86,7 +86,10 @@ final class InvoiceDocumentLookup
      * Null before the order's first beliq document. A number in neither of the
      * order's forms, issued before the order was renumbered, is not named.
      * `$issued` leaves out reserved numbers: their generate call never
-     * answered, so no buyer holds that invoice.
+     * answered, so no buyer holds that invoice. A number marked issued for a
+     * create whose document Shopware then failed to store is named, though the
+     * buyer never got that invoice: the renderer marks the number before
+     * Shopware stores the document, so the two look the same here.
      *
      * The issue date is the one its document recorded under
      * BeliqInvoiceRenderer::ISSUE_DATE_CONFIG, and null when there is none: a

@@ -5,13 +5,15 @@
 - Two creates at once on two orders take two numbers, also when one order's
   number is the other's with a suffix (`10042` and an order renumbered
   `10042-2`), and on any number of servers. Up to 0.2.15 each create held only
-  its own order's lock, so both could pick the same number, and the second
+  its own order's lock, so both could pick the same number. Then the second
   failed with "Document number has already been allocated" after its generate
-  call had counted toward the beliq plan. A create now reserves its number in
-  the plugin's table `beliq_invoice_number` before the generate call. When
-  another order reserved that number first, the create reads the numbers again
-  and takes the next one, up to three times; after that it fails before the
-  generate call.
+  call had counted toward the beliq plan, or, when both passed Shopware's check
+  before either document was stored, both orders got a document with that
+  number. A create now reserves its number in the plugin's table
+  `beliq_invoice_number` before the generate call. When another order reserved
+  that number first, the create reads the numbers again and takes the next
+  free one. After three numbers lost this way, it fails before the generate
+  call.
 - The update adds a `status` column to `beliq_invoice_number`. Numbers recorded
   before the update count as issued.
 
