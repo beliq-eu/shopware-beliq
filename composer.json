@@ -44,7 +44,7 @@
     },
     "description": {
       "en-GB": "Turn Shopware orders into validated EN 16931 e-invoices (XRechnung, ZUGFeRD, Factur-X, Peppol BIS) through the beliq API. Delivery through beliq is in development.",
-      "de-DE": "Shopware-Bestellungen in geprüfte EN-16931-E-Rechnungen (XRechnung, ZUGFeRD, Factur-X, Peppol BIS) über die beliq-API umwandeln. Die Übermittlung über beliq ist in Entwicklung."
+      "de-DE": "Shopware-Bestellungen in validierte EN-16931-E-Rechnungen (XRechnung, ZUGFeRD, Factur-X, Peppol BIS) über die beliq-API umwandeln. Die Übermittlung über beliq ist in Entwicklung."
     },
     "manufacturerLink": {
       "en-GB": "https://beliq.eu/",
