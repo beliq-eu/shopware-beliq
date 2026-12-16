@@ -16,6 +16,10 @@
   call.
 - The update adds a `status` column to `beliq_invoice_number`. Numbers recorded
   before the update count as issued.
+- The German Store description says the plugin turns orders into
+  "validierte" e-invoices, as the English one says "validated". Before, it
+  said "geprüfte", which read like one of beliq's former German badge labels
+  for how deep a check goes.
 
 ## 0.2.15 (2026-12-08)
 
