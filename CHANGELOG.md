@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.16 (2026-12-17)
 
 - Two creates at once on two orders take two numbers, also when one order's
   number is the other's with a suffix (`10042` and an order renumbered
