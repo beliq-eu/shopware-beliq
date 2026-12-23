@@ -16,8 +16,8 @@ built from the tag `v0.2.16`. It is not in the Shopware Store.
 Built and unit tested:
 
 - The framework-agnostic core: the order-to-EN 16931 mapper (VAT category
-  derivation, tax breakdown, EN 16931 rounding and totals) and the beliq API
-  client.
+  derivation, tax breakdown and totals from the order's own figures) and the
+  beliq API client.
 - The Shopware runtime wiring. An order-state subscriber listens for payment
   paid and order completed. On the one the merchant picked, it asks Shopware's
   `DocumentGenerator` for a `beliq_invoice` document. That document type's
@@ -66,10 +66,43 @@ The plugin generates; it does not transmit. Delivery through beliq is in
 development; until it is available, Peppol delivery, e-mail, and filing
 remain with the merchant.
 
+## What the invoice carries
+
+Every amount on the invoice is one the order holds:
+
+- On a net order each line's price is the unit price Shopware stored, and its
+  net the line total Shopware made from it. On a gross order Shopware stores no
+  net unit price, so each line's price is its net for the whole quantity (the
+  stored line total less the stored line tax), with the quantity as the price
+  base quantity (BT-149). The plugin divides no unit price out.
+- A line Shopware priced at several VAT rates becomes one line per rate, each
+  with that rate's share, as shipping does.
+- The VAT at each rate is the order's stored tax. The totals are exact sums of
+  the lines and the VAT. Where the order's total differs from them, because
+  the sales channel computes tax on the order's totals (the vertical tax
+  calculation) or rounds the total to a cash interval, the difference is the
+  rounding amount (BT-114).
+- The buyer reference (BT-10) is the value in the order's custom field
+  `beliq_buyer_reference`, and nothing else.
+
+The plugin rounds nothing and computes no tax. An order it cannot state this
+way gets no invoice, and the failure on the order says why:
+
+- no company and no first or last name for the buyer;
+- XRechnung or Peppol BIS with no `beliq_buyer_reference`;
+- a line below zero, such as a promotion (an invoice line cannot have a
+  negative price, EN 16931 BR-27);
+- a VAT rate on its lines with no tax of the order at that rate, or the
+  reverse.
+
+beliq itself refuses an amount with more than two decimals, and a rounding
+amount on the Basic WL profile, which has no field for one. The business-only
+setting is applied first, so a consumer order it skips is never refused.
+
 ## Scope of generation
 
 By default the plugin generates a structured invoice for business orders (the
-buyer carries a VAT ID, or the order is flagged business at checkout). This
+buyer carries a VAT ID, has a business account, or gives a company). This
 matches where a structured e-invoice is legally meaningful. A merchant can widen
 generation to all orders.
 
@@ -158,6 +191,9 @@ In the plugin settings (Extensions -> beliq e-invoicing -> Configure):
   for tax-free orders, and enter the exemption reason for it. Category `O`
   also needs the company registration number, and category `K` a delivery set
   to shipped before the invoice is created (see Tax-free orders).
+- For XRechnung or Peppol BIS, set each order's buyer reference, such as the
+  buyer's Leitweg-ID, in its custom field `beliq_buyer_reference` before the
+  invoice is created. An order without one gets no invoice.
 - Turn on `Generate invoices automatically`. Generation is off until you do.
 
 The generated document is stored as a beliq e-invoice document on the order (its

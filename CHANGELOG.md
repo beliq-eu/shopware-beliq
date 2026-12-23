@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- The invoice carries the order's own figures. On a gross order each line's
+  price is its net for the whole quantity, with the quantity as the price base
+  quantity (BT-149); up to 0.2.16 the plugin divided out a unit price and
+  rounded it, so 7 x 8.39 missed the line's 58.76 and Peppol BIS refused it
+  (PEPPOL-EN16931-R120). On a net order the price is the unit price Shopware
+  stored. The VAT at each rate is the order's stored tax and the totals are
+  exact sums; up to 0.2.16 the plugin computed the tax from the rate, which
+  could miss the order's by a cent (13.18 against 13.19). Where the order's
+  total differs from the lines and the VAT, the difference goes in the
+  rounding amount (BT-114).
+- A line Shopware priced at several VAT rates becomes one line per rate. Up to
+  0.2.16 the whole line took the rate of its largest share.
+- The buyer reference (BT-10) is only the value in the order's custom field
+  `beliq_buyer_reference`. Up to 0.2.16 an order without it sent the buyer's
+  customer number or the order number, neither of which is a reference the
+  buyer gave. An XRechnung or Peppol BIS order without one now gets no
+  invoice, and the failure on the order names the field.
+- An order whose buyer has no company and no first or last name gets no
+  invoice. Up to 0.2.16 it went out with the buyer name `Customer`.
+- An order with a line below zero, such as a promotion, gets no invoice, and
+  the failure on the order names the line: an invoice line cannot have a
+  negative price (EN 16931 BR-27). Up to 0.2.16 beliq refused the request.
+
 ## 0.2.16 (2026-12-17)
 
 - Two creates at once on two orders take two numbers, also when one order's
