@@ -10,6 +10,7 @@ use Beliq\Shopware\Invoice\Party;
 use Beliq\Shopware\Invoice\PaymentMeans;
 use Beliq\Shopware\Service\InvoiceMapper;
 use Beliq\Shopware\Service\OrderAdapter;
+use Beliq\Shopware\Tests\Support\OrderPrice;
 use PHPUnit\Framework\TestCase;
 use Shopware\Core\Checkout\Cart\LineItem\LineItem;
 use Shopware\Core\Checkout\Cart\Price\Struct\CalculatedPrice;
@@ -29,6 +30,7 @@ use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
 use Shopware\Core\System\Country\CountryEntity;
 use Shopware\Core\System\Currency\CurrencyEntity;
 use Shopware\Core\Framework\Uuid\Uuid;
+use Shopware\Core\Framework\DataAbstractionLayer\Pricing\CashRoundingConfig;
 
 final class OrderAdapterTest extends TestCase
 {
@@ -66,11 +68,12 @@ final class OrderAdapterTest extends TestCase
         self::assertSame('10115', $source->buyer->address->postalCode);
         self::assertSame('DE', $source->buyer->address->countryCode);
         self::assertSame('Hauptstrasse 1', $source->buyer->address->street);
-        self::assertTrue($source->buyerIsBusiness());
+        self::assertTrue($this->adapter->buyerIsBusiness($order));
 
         self::assertCount(1, $source->lines);
         self::assertEqualsWithDelta(200.0, $source->lines[0]->lineNetTotal, 0.001);
-        self::assertEqualsWithDelta(100.0, $source->lines[0]->unitNetPrice, 0.001);
+        // A gross order stores a gross unit price, and no net one.
+        self::assertNull($source->lines[0]->unitNetPrice);
         self::assertEqualsWithDelta(19.0, $source->lines[0]->vatRate, 0.001);
         self::assertSame('SW-1', $source->lines[0]->itemId);
         self::assertSame('Widget', $source->lines[0]->description);
@@ -502,7 +505,7 @@ final class OrderAdapterTest extends TestCase
         self::assertSame('Jane Roe', $source->buyer->name);
         self::assertNull($source->buyer->vatId);
         self::assertNull($source->buyer->contactName);
-        self::assertFalse($source->buyerIsBusiness());
+        self::assertFalse($this->adapter->buyerIsBusiness($order));
         self::assertEqualsWithDelta(20.0, $source->lines[0]->lineNetTotal, 0.001);
         self::assertEqualsWithDelta(7.0, $source->lines[0]->vatRate, 0.001);
     }
@@ -520,7 +523,7 @@ final class OrderAdapterTest extends TestCase
 
         self::assertSame('Kim Trading', $source->buyer->name);
         self::assertNull($source->buyer->vatId);
-        self::assertTrue($source->buyerIsBusiness());
+        self::assertTrue($this->adapter->buyerIsBusiness($order));
     }
 
     public function testContainerLineItemIsSkipped(): void
@@ -574,36 +577,26 @@ final class OrderAdapterTest extends TestCase
 
         $source = $this->adapter->toSourceOrder($order, $this->config());
 
-        // The Leitweg-ID wins over the customer and order numbers.
         self::assertSame('04011000-12345-67', $source->buyerReference);
     }
 
-    public function testBuyerReferenceFallsBackToCustomerNumber(): void
+    /**
+     * The customer number and the order number are the seller's references,
+     * not one the buyer gave, so neither stands in for the buyer reference.
+     */
+    public function testWithoutTheCustomFieldNoBuyerReferenceIsSent(): void
     {
         $order = $this->order(
             taxStatus: CartPrice::TAX_STATE_NET,
             lines: [$this->line('Item', 1, 100.0, [[19.0, 19.0, 100.0]], 'I-1')],
             customer: $this->customer('b@x.test', 'B', 'X', 'BX', ['DE1'], CustomerEntity::ACCOUNT_TYPE_BUSINESS, 'C-9001'),
             billing: $this->address('S 1', '10115', 'Berlin', 'DE', 'BX'),
+            customFields: ['beliq_buyer_reference' => '  '],
         );
 
         $source = $this->adapter->toSourceOrder($order, $this->config());
 
-        self::assertSame('C-9001', $source->buyerReference);
-    }
-
-    public function testBuyerReferenceFallsBackToOrderNumber(): void
-    {
-        $order = $this->order(
-            taxStatus: CartPrice::TAX_STATE_NET,
-            lines: [$this->line('Item', 1, 100.0, [[19.0, 19.0, 100.0]], 'I-1')],
-            customer: $this->customer('b@x.test', 'B', 'X', 'BX', ['DE1'], CustomerEntity::ACCOUNT_TYPE_BUSINESS),
-            billing: $this->address('S 1', '10115', 'Berlin', 'DE', 'BX'),
-        );
-
-        $source = $this->adapter->toSourceOrder($order, $this->config());
-
-        self::assertSame('SW10001', $source->buyerReference);
+        self::assertNull($source->buyerReference);
     }
 
     public function testPaymentMeansCarriesTheOrderNumberAsReference(): void
@@ -641,7 +634,7 @@ final class OrderAdapterTest extends TestCase
         self::assertNull($source->paymentMeans);
     }
 
-    public function testLineWithoutCalculatedPriceFallsBackToEntityTotal(): void
+    public function testALineWithoutACalculatedPriceIsRefused(): void
     {
         $item = new OrderLineItemEntity();
         $item->setUniqueIdentifier(Uuid::randomHex());
@@ -658,11 +651,10 @@ final class OrderAdapterTest extends TestCase
             billing: $this->address('S 8', '1', 'C', 'DE', 'FG'),
         );
 
-        $source = $this->adapter->toSourceOrder($order, $this->config());
+        $this->expectException(MissingOrderDataException::class);
+        $this->expectExceptionMessage('Order SW10001, line "Manual" has no calculated price, so its tax and VAT rate are unknown.');
 
-        self::assertEqualsWithDelta(40.0, $source->lines[0]->lineNetTotal, 0.001);
-        self::assertEqualsWithDelta(10.0, $source->lines[0]->unitNetPrice, 0.001);
-        self::assertEqualsWithDelta(0.0, $source->lines[0]->vatRate, 0.001);
+        $this->adapter->toSourceOrder($order, $this->config());
     }
 
     /**
@@ -946,6 +938,9 @@ final class OrderAdapterTest extends TestCase
         if ($customFields !== null) {
             $order->setCustomFields($customFields);
         }
+        $order->setItemRounding(new CashRoundingConfig(2, 0.01, true));
+        $order->setTotalRounding(new CashRoundingConfig(2, 0.01, true));
+        $order->setPrice(OrderPrice::of($order));
 
         return $order;
     }

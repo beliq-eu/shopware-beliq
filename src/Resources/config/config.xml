@@ -200,8 +200,8 @@
             <name>businessOnly</name>
             <label>Only for business orders</label>
             <label lang="de-DE">Nur für Geschäftskunden</label>
-            <helpText>Generate only when the buyer looks like a business (VAT ID, company, or business account). Turn off to generate for every order.</helpText>
-            <helpText lang="de-DE">Nur erstellen, wenn der Käufer als Unternehmen erkennbar ist (USt-IdNr., Firma oder Geschäftskundenkonto). Deaktivieren Sie diese Option, um für jede Bestellung eine Rechnung zu erstellen.</helpText>
+            <helpText>Generate only when the buyer looks like a business (VAT ID, company, or business account). Turn off to generate for every order. An order whose buyer has no company and no name gets no invoice.</helpText>
+            <helpText lang="de-DE">Nur erstellen, wenn der Käufer als Unternehmen erkennbar ist (USt-IdNr., Firma oder Geschäftskundenkonto). Deaktivieren Sie diese Option, um für jede Bestellung eine Rechnung zu erstellen. Eine Bestellung, deren Käufer weder eine Firma noch einen Namen hat, erhält keine Rechnung.</helpText>
             <defaultValue>true</defaultValue>
         </input-field>
         <input-field type="single-select">

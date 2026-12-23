@@ -19,6 +19,8 @@ const CURRENCY_EUR = 'b7d2554b0ce847cd82f3ac9bd1c0dfca';
 const SALES_CHANNEL_TYPE_STOREFRONT = '8a243080f92e4c719546314b577cf82b';
 const DOCUMENT_TYPE = 'beliq_invoice';
 const FAILURE_FIELD = 'beliq_invoice_failure';
+// A Leitweg-ID in the shape KoSIT gives one, set on each order as the buyer reference.
+const SMOKE_BUYER_REFERENCE = '04011000-12345-67';
 
 spl_autoload_register(static function (string $class): void {
     $prefix = 'Beliq\\Shopware\\';
@@ -187,10 +189,12 @@ function beliqDocuments(string $orderId): array
 
 /**
  * A buyer checks out one product as a guest; returns the order id and number.
+ * The merchant then sets the buyer reference the buyer gave in the order's
+ * custom field, which XRechnung and Peppol BIS need; null leaves it unset.
  *
  * @param array{country: string, city: string, zipcode: string, company: ?string, vatId: ?string} $buyer
  */
-function placeOrder(array $shop, string $productId, int $quantity, array $buyer): array
+function placeOrder(array $shop, string $productId, int $quantity, array $buyer, ?string $buyerReference = SMOKE_BUYER_REFERENCE): array
 {
     $business = $buyer['company'] !== null;
     $billing = [
@@ -220,6 +224,9 @@ function placeOrder(array $shop, string $productId, int $quantity, array $buyer)
         'items' => [['type' => 'product', 'referencedId' => $productId, 'id' => $productId, 'quantity' => $quantity]],
     ]);
     [$order] = store('POST', '/checkout/order', $shop['accessKey'], $token);
+    if ($buyerReference !== null) {
+        admin('PATCH', '/order/' . $order['id'], ['customFields' => ['beliq_buyer_reference' => $buyerReference]]);
+    }
 
     return ['id' => $order['id'], 'number' => $order['orderNumber']];
 }

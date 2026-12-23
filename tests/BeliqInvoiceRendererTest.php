@@ -14,6 +14,7 @@ use Beliq\Shopware\Service\InvoiceMapper;
 use Beliq\Shopware\Service\OrderAdapter;
 use Beliq\Shopware\Tests\Support\FakeHttpClient;
 use Beliq\Shopware\Tests\Support\NumberDatabase;
+use Beliq\Shopware\Tests\Support\OrderPrice;
 use Beliq\Shopware\Tests\Support\TestClock;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\TestCase;
@@ -60,6 +61,7 @@ use Shopware\Core\System\StateMachine\Aggregation\StateMachineState\StateMachine
 use Shopware\Core\System\SystemConfig\SystemConfigService;
 use Shopware\Core\System\User\UserCollection;
 use Shopware\Core\System\User\UserEntity;
+use Shopware\Core\Framework\DataAbstractionLayer\Pricing\CashRoundingConfig;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\PersistingStoreInterface;
@@ -826,6 +828,7 @@ final class BeliqInvoiceRendererTest extends TestCase
             new CalculatedTaxCollection([new CalculatedTax(0.79, 19.0, 4.95)]),
             new TaxRuleCollection(),
         ));
+        $order->setPrice(OrderPrice::of($order));
         $operation = new DocumentGenerateOperation($order->getId(), 'pdf', [], null, false, true);
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http)
@@ -945,6 +948,7 @@ final class BeliqInvoiceRendererTest extends TestCase
             new CalculatedTaxCollection([new CalculatedTax(0.79, 19.0, 4.95)]),
             new TaxRuleCollection(),
         ));
+        $order->setPrice(OrderPrice::of($order));
         $repository = $this->translatingRepository($order, [
             Defaults::LANGUAGE_SYSTEM => 'Standard shipping',
             $german => 'Standardversand',
@@ -972,6 +976,7 @@ final class BeliqInvoiceRendererTest extends TestCase
             new CalculatedTaxCollection([new CalculatedTax(0.79, 19.0, 4.95)]),
             new TaxRuleCollection(),
         ));
+        $order->setPrice(OrderPrice::of($order));
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -997,6 +1002,7 @@ final class BeliqInvoiceRendererTest extends TestCase
             new CalculatedTaxCollection([new CalculatedTax(0.79, 19.0, 4.95)]),
             new TaxRuleCollection(),
         ));
+        $order->setPrice(OrderPrice::of($order));
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml', businessOnly: true), $http)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -1016,6 +1022,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $http = new FakeHttpClient(['status' => 200, 'body' => 'unused', 'headers' => []]);
         $order = $this->businessOrder('SW10051');
         $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->setPrice(OrderPrice::of($order));
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -1072,6 +1079,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $http = new FakeHttpClient(['status' => 200, 'body' => 'unused', 'headers' => []]);
         $order = $this->privateOrder('SW10052');
         $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->setPrice(OrderPrice::of($order));
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml', businessOnly: true), $http)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -1099,6 +1107,7 @@ final class BeliqInvoiceRendererTest extends TestCase
     {
         $order = $this->businessOrder($number);
         $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->setPrice(OrderPrice::of($order));
         $order->getOrderCustomer()?->setVatIds(['ATU12345678']);
         $country = new CountryEntity();
         $country->setUniqueIdentifier(Uuid::randomHex());
@@ -1513,6 +1522,11 @@ final class BeliqInvoiceRendererTest extends TestCase
         $order->setOrderCustomer($customer);
         $order->setBillingAddress($billing);
         $order->setShippingCosts(new CalculatedPrice(0.0, 0.0, new CalculatedTaxCollection(), new TaxRuleCollection()));
+        // The buyer reference XRechnung and Peppol BIS need.
+        $order->setCustomFields(['beliq_buyer_reference' => '04011000-12345-67']);
+        $order->setItemRounding(new CashRoundingConfig(2, 0.01, true));
+        $order->setTotalRounding(new CashRoundingConfig(2, 0.01, true));
+        $order->setPrice(OrderPrice::of($order));
 
         return $order;
     }

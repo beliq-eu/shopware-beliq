@@ -5,7 +5,6 @@ namespace Beliq\Shopware\Config;
 use Beliq\Shopware\Invoice\ExemptionReason;
 use Beliq\Shopware\Invoice\Party;
 use Beliq\Shopware\Invoice\PaymentMeans;
-use Beliq\Shopware\Invoice\SourceOrder;
 
 /**
  * The merchant's plugin settings, resolved for one sales channel. The seller is
@@ -67,9 +66,9 @@ final readonly class PluginConfig
      * scope (the default) a private-consumer order is skipped: checkout data for
      * a consumer is often too thin to form a clean invoice.
      */
-    public function allowsOrder(SourceOrder $order): bool
+    public function allowsBuyer(bool $buyerIsBusiness): bool
     {
-        return !$this->businessOnly || $order->buyerIsBusiness();
+        return !$this->businessOnly || $buyerIsBusiness;
     }
 
     /**
