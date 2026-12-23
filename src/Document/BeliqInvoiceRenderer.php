@@ -130,7 +130,7 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
 
                 // Business-only gate: skipping is a deliberate no-op, not an error.
                 // It runs before the conversion, which stops on missing data.
-                if (!$config->allowsOrder($this->adapter->toGateOrder($order, $config))) {
+                if (!$config->allowsBuyer($this->adapter->buyerIsBusiness($order))) {
                     continue;
                 }
 

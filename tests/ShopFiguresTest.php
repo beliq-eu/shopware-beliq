@@ -8,17 +8,15 @@ use Beliq\Shopware\Invoice\Address;
 use Beliq\Shopware\Invoice\Party;
 use Beliq\Shopware\Service\InvoiceMapper;
 use Beliq\Shopware\Service\OrderAdapter;
+use Beliq\Shopware\Tests\Support\OrderPrice;
 use PHPUnit\Framework\TestCase;
 use Shopware\Core\Checkout\Cart\LineItem\LineItem;
-use Shopware\Core\Checkout\Cart\Price\AmountCalculator;
 use Shopware\Core\Checkout\Cart\Price\CashRounding;
 use Shopware\Core\Checkout\Cart\Price\GrossPriceCalculator;
 use Shopware\Core\Checkout\Cart\Price\NetPriceCalculator;
 use Shopware\Core\Checkout\Cart\Price\Struct\CalculatedPrice;
 use Shopware\Core\Checkout\Cart\Price\Struct\CartPrice;
-use Shopware\Core\Checkout\Cart\Price\Struct\PriceCollection;
 use Shopware\Core\Checkout\Cart\Price\Struct\QuantityPriceDefinition;
-use Shopware\Core\Checkout\Cart\Tax\PercentageTaxRuleBuilder;
 use Shopware\Core\Checkout\Cart\Tax\Struct\CalculatedTaxCollection;
 use Shopware\Core\Checkout\Cart\Tax\Struct\TaxRule;
 use Shopware\Core\Checkout\Cart\Tax\Struct\TaxRuleCollection;
@@ -63,9 +61,9 @@ final class ShopFiguresTest extends TestCase
         // The shop holds no net unit price on a gross order, so each line's price
         // is its net for the whole quantity.
         self::assertSame([
-            [8.39, 3, 8.39],
-            [58.76, 7, 58.76],
-            [2.25, 1, 2.25],
+            [8.39, 3.0, 8.39],
+            [58.76, 7.0, 58.76],
+            [2.25, 1.0, 2.25],
         ], array_map(static fn (array $line): array => [
             $line['unitPrice'],
             $line['priceBaseQuantity'] ?? null,
@@ -111,7 +109,9 @@ final class ShopFiguresTest extends TestCase
         self::assertSame([
             [2.8, null, 8.4],
             [8.39, null, 58.73],
-            [2.25, null, 2.25],
+            // Shipping is one line per tax component, and a component holds no
+            // unit price of its own.
+            [2.25, 1.0, 2.25],
         ], array_map(static fn (array $line): array => [
             $line['unitPrice'],
             $line['priceBaseQuantity'] ?? null,
@@ -268,52 +268,9 @@ final class ShopFiguresTest extends TestCase
         $order->setBillingAddress($this->billing());
         $order->setShippingCosts($shipping);
         $order->setDeliveries($this->delivery($shipping));
-        $order->setPrice($this->cartPrice($lines, $shipping, $taxStatus, $calculationType));
+        $order->setPrice(OrderPrice::of($order, $calculationType));
 
         return $order;
-    }
-
-    /**
-     * The order's price as AmountCalculator::calculateGrossAmount and
-     * calculateNetAmount make it (vendor/shopware/core/Checkout/Cart/Price/AmountCalculator.php),
-     * at a total rounding of two decimals.
-     *
-     * @param list<OrderLineItemEntity> $lines
-     */
-    private function cartPrice(array $lines, CalculatedPrice $shipping, string $taxStatus, string $calculationType): CartPrice
-    {
-        $rounding = new CashRounding();
-        $config = $this->rounding();
-        $positions = new PriceCollection(array_map(static fn (OrderLineItemEntity $line): CalculatedPrice => $line->getPrice() ?? throw new \LogicException('unpriced line'), $lines));
-        $all = $positions->merge(new PriceCollection([$shipping]));
-        $taxes = (new AmountCalculator($rounding, new PercentageTaxRuleBuilder(), new TaxCalculator()))
-            ->calculateTaxes($all, $calculationType, $taxStatus, $config);
-
-        if ($taxStatus === CartPrice::TAX_STATE_GROSS) {
-            $total = $all->getTotalPriceAmount();
-
-            return new CartPrice(
-                $rounding->mathRound($total - $taxes->getAmount(), $config),
-                $rounding->cashRound($total, $config),
-                $positions->getTotalPriceAmount(),
-                $taxes,
-                $all->getTaxRules(),
-                $taxStatus,
-                $total,
-            );
-        }
-
-        $net = $all->getTotalPriceAmount();
-
-        return new CartPrice(
-            $net,
-            $rounding->cashRound($net + $taxes->getAmount(), $config),
-            $positions->getTotalPriceAmount(),
-            $taxes,
-            $all->getTaxRules(),
-            $taxStatus,
-            $net + $taxes->getAmount(),
-        );
     }
 
     /**

@@ -9,6 +9,76 @@ namespace Beliq\Shopware\Exception;
  */
 final class MissingOrderDataException extends \RuntimeException
 {
+    /**
+     * Every invoice names its buyer (BT-44, EN 16931 BR-07).
+     */
+    public static function buyerName(string $order): self
+    {
+        return new self(sprintf(
+            'Order %s has no buyer name: neither its billing address nor its customer gives a company, a first name or a last name, and the invoice needs one (BT-44, EN 16931 BR-07). Add it to the order, then generate the invoice again.',
+            $order,
+        ));
+    }
+
+    /**
+     * XRechnung requires the buyer reference (BR-DE-15), and Peppol BIS a buyer
+     * reference or a purchase order reference (PEPPOL-EN16931-R003), of which
+     * the plugin sends no purchase order reference. It is a reference the buyer
+     * gave, so the plugin reads it only from the order's custom field.
+     *
+     * @param string $standard the standard's name, as a merchant knows it
+     * @param string $field the order custom field that holds the reference
+     */
+    public static function buyerReference(string $order, string $standard, string $field): self
+    {
+        return new self(sprintf(
+            'Order %s has no buyer reference (BT-10), which %s needs. Set the reference the buyer gave, such as a Leitweg-ID, in the order\'s custom field "%s", then generate the invoice again.',
+            $order,
+            $standard,
+            $field,
+        ));
+    }
+
+    /**
+     * An invoice line's price is never below zero (BT-146, EN 16931 BR-27).
+     * A promotion is such a line in Shopware.
+     */
+    public static function negativeLine(string $order, string $line): self
+    {
+        return new self(sprintf(
+            'Order %s, line "%s" has a net below zero, and an invoice line cannot carry a negative price (BT-146, EN 16931 BR-27). Promotions and discounts are such lines, and the plugin generates no e-invoice for an order with one.',
+            $order,
+            $line,
+        ));
+    }
+
+    public static function lineWithoutPrice(string $order, string $line): self
+    {
+        return new self(sprintf(
+            'Order %s, line "%s" has no calculated price, so its tax and VAT rate are unknown.',
+            $order,
+            $line,
+        ));
+    }
+
+    public static function rateWithoutShopTax(string $order, string $rate): self
+    {
+        return new self(sprintf(
+            'Order %s has lines at %s %% VAT and no tax of the order at that rate.',
+            $order,
+            $rate,
+        ));
+    }
+
+    public static function shopTaxWithoutLine(string $order, string $rate): self
+    {
+        return new self(sprintf(
+            'Order %s holds tax at %s %% VAT, which none of its lines carries.',
+            $order,
+            $rate,
+        ));
+    }
+
     public static function shippingMethodName(string $order): self
     {
         return new self(sprintf(

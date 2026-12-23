@@ -16,7 +16,7 @@ final readonly class ExemptionReason
     }
 
     /**
-     * @return array<string, string> the taxSummary fields of the generate body
+     * @return array{exemptionReasonCode?: string, exemptionReasonText?: string} the taxSummary fields of the generate body
      */
     public function toArray(): array
     {

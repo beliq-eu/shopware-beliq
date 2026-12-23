@@ -14,6 +14,7 @@ use Beliq\Shopware\Service\InvoiceMapper;
 use Beliq\Shopware\Service\OrderAdapter;
 use Beliq\Shopware\Tests\Support\FakeHttpClient;
 use Beliq\Shopware\Tests\Support\NumberDatabase;
+use Beliq\Shopware\Tests\Support\OrderPrice;
 use Beliq\Shopware\Tests\Support\TestClock;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\TestCase;
@@ -1016,6 +1017,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $http = new FakeHttpClient(['status' => 200, 'body' => 'unused', 'headers' => []]);
         $order = $this->businessOrder('SW10051');
         $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->setPrice(OrderPrice::of($order));
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml'), $http)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -1072,6 +1074,7 @@ final class BeliqInvoiceRendererTest extends TestCase
         $http = new FakeHttpClient(['status' => 200, 'body' => 'unused', 'headers' => []]);
         $order = $this->privateOrder('SW10052');
         $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->setPrice(OrderPrice::of($order));
 
         $result = $this->renderer($order, $this->config('zugferd', 'xml', businessOnly: true), $http)
             ->render([$order->getId() => $this->operation($order->getId(), 'xml')], Context::createDefaultContext(), new DocumentRendererConfig());
@@ -1099,6 +1102,7 @@ final class BeliqInvoiceRendererTest extends TestCase
     {
         $order = $this->businessOrder($number);
         $order->setTaxStatus(CartPrice::TAX_STATE_FREE);
+        $order->setPrice(OrderPrice::of($order));
         $order->getOrderCustomer()?->setVatIds(['ATU12345678']);
         $country = new CountryEntity();
         $country->setUniqueIdentifier(Uuid::randomHex());
@@ -1513,6 +1517,9 @@ final class BeliqInvoiceRendererTest extends TestCase
         $order->setOrderCustomer($customer);
         $order->setBillingAddress($billing);
         $order->setShippingCosts(new CalculatedPrice(0.0, 0.0, new CalculatedTaxCollection(), new TaxRuleCollection()));
+        // The buyer reference XRechnung and Peppol BIS need.
+        $order->setCustomFields(['beliq_buyer_reference' => '04011000-12345-67']);
+        $order->setPrice(OrderPrice::of($order));
 
         return $order;
     }
