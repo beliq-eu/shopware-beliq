@@ -93,8 +93,11 @@ way gets no invoice, and the failure on the order says why:
 - XRechnung or Peppol BIS with no `beliq_buyer_reference`;
 - a line below zero, such as a promotion (an invoice line cannot have a
   negative price, EN 16931 BR-27);
+- a line that holds no calculated price, so no tax and no VAT rate;
 - a VAT rate on its lines with no tax of the order at that rate, or the
   reverse;
+- an order loaded without the item and total rounding settings it was priced
+  under;
 - a total that differs from the lines and the VAT by more than rounding
   makes: half a minor unit (half a cent at 2 decimals) for each line and each
   VAT rate, plus half the interval the sales channel rounds the total to.

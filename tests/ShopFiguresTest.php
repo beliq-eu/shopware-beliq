@@ -43,10 +43,10 @@ use Shopware\Core\System\SalesChannel\SalesChannelDefinition;
  * (vendor/shopware/core 6.7.14.1) at two decimals, so its figures are the ones a
  * store holds, not ones this test works out.
  *
- * The gross order holds the prices of WooCommerce's order W1 (3 x 3.33,
- * 7 x 9.99 and shipping at 2.68, all with 19 % VAT), whose nets are 8.39, 58.76
- * and 2.25. The net order holds the net unit prices 2.80 and 8.39 and shipping
- * at 2.25.
+ * The gross order holds the prices of an order a WooCommerce store made
+ * (3 x 3.33, 7 x 9.99 and shipping at 2.68, all with 19 % VAT), whose nets are
+ * 8.39, 58.76 and 2.25. The net order holds the net unit prices 2.80 and 8.39
+ * and shipping at 2.25.
  */
 final class ShopFiguresTest extends TestCase
 {

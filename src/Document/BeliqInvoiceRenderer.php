@@ -375,8 +375,7 @@ final class BeliqInvoiceRenderer extends AbstractDocumentRenderer
      * own. A later document carries the whole order again, so it corrects the
      * earlier invoice, which is the first use EN 16931-1 names for BG-3, the
      * preceding invoice reference: its number (BT-25), and its issue date
-     * (BT-26) when that is known. The order number stays the payment reference
-     * and the fallback buyer reference.
+     * (BT-26) when that is known. The order number stays the payment reference.
      *
      * @param array<string, mixed> $body
      * @param array{number: string, issueDate: ?string}|null $preceding

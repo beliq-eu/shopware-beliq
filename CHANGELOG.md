@@ -27,6 +27,16 @@
 - An order with a line below zero, such as a promotion, gets no invoice, and
   the failure on the order names the line: an invoice line cannot have a
   negative price (EN 16931 BR-27). Up to 0.2.16 beliq refused the request.
+- An order gets no invoice, and the failure on the order says why, when a
+  line holds no calculated price (up to 0.2.16 it went out at 0 % VAT), when a
+  VAT rate on its lines has no tax of the order at that rate or the reverse,
+  and when the order is loaded without the rounding settings it was priced
+  under.
+- beliq refuses an amount with more than two decimals, and a rounding amount
+  on the Basic WL profile, which has no field for one. Up to 0.2.16 the plugin
+  rounded every amount to two decimals and sent no rounding amount, so an
+  order priced at three decimals, or a Basic WL order whose total differs from
+  its lines and VAT by a rounding, got an invoice; now beliq refuses it.
 
 ## 0.2.16 (2026-12-17)
 
