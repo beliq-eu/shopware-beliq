@@ -19,6 +19,8 @@ use Beliq\Shopware\Invoice\SourceOrder;
  * because the shop computed its tax on the order's totals and not per line, or
  * rounded the total to a cash interval, the difference is the rounding amount
  * (BT-114), which EN 16931 adds to the gross to make the amount due (BR-CO-16).
+ * A difference larger than rounding makes is no rounding, and the order is
+ * refused.
  *
  * A VAT breakdown in a category that needs an exemption reason carries the
  * merchant's reason for that category. Standard rated (BR-S-10) and zero rated
@@ -88,6 +90,7 @@ final class InvoiceMapper
         $totalTax = Decimal::sum(...array_column($taxSummary, 'taxAmount'));
         $totalGross = Decimal::sum($totalNet, $totalTax);
         $rounding = Decimal::sum($order->orderTotal, -$totalGross);
+        $this->refuseAGapNoRoundingMakes($order, $totalGross, $rounding, $taxSummary);
 
         $invoice = [
             'number' => $order->number,
@@ -161,6 +164,35 @@ final class InvoiceMapper
         return $line->vatRate > 0.0
             ? self::DEFAULT_STANDARD_CATEGORY
             : $order->zeroRateCategory;
+    }
+
+    /**
+     * Each figure the shop rounded, each line's net and each rate's tax, is at
+     * most half a minor unit off, and the order's total at most half its
+     * rounding interval, so the rounding amount is at most their sum. A larger
+     * gap between the order's total and its lines and VAT is something else,
+     * and the invoice would show it as a rounding.
+     *
+     * @param list<array{vatCategoryCode: string, vatRate: float, taxableAmount: float, taxAmount: float, exemptionReasonCode?: string, exemptionReasonText?: string}> $taxSummary
+     */
+    private function refuseAGapNoRoundingMakes(SourceOrder $order, float $gross, float $rounding, array $taxSummary): void
+    {
+        $taxedRates = count(array_filter($taxSummary, static fn (array $group): bool => $group['vatRate'] > 0.0));
+        $bound = Decimal::sum(
+            $order->totalRoundingInterval / 2,
+            ...array_fill(0, count($order->lines) + $taxedRates, 0.5 * 10 ** -$order->priceDecimals),
+        );
+        if (abs($rounding) <= $bound) {
+            return;
+        }
+
+        throw MissingOrderDataException::totalOffItsItems(
+            $order->number,
+            Decimal::shortest($order->orderTotal),
+            Decimal::shortest($gross),
+            Decimal::shortest($rounding),
+            Decimal::shortest($bound),
+        );
     }
 
     /**

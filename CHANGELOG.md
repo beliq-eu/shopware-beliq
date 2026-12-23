@@ -10,8 +10,11 @@
   stored. The VAT at each rate is the order's stored tax and the totals are
   exact sums; up to 0.2.16 the plugin computed the tax from the rate, which
   could miss the order's by a cent (13.18 against 13.19). Where the order's
-  total differs from the lines and the VAT, the difference goes in the
-  rounding amount (BT-114).
+  total differs from the lines and the VAT by a rounding, the difference goes
+  in the rounding amount (BT-114). A larger difference, more than half a minor
+  unit for each line and each VAT rate plus half the total's rounding
+  interval, is no rounding: the order gets no invoice, and the failure on the
+  order names the difference.
 - A line Shopware priced at several VAT rates becomes one line per rate. Up to
   0.2.16 the whole line took the rate of its largest share.
 - The buyer reference (BT-10) is only the value in the order's custom field

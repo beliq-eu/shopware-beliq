@@ -61,6 +61,32 @@ final class MissingOrderDataException extends \RuntimeException
         ));
     }
 
+    public static function roundingSettings(string $order): self
+    {
+        return new self(sprintf(
+            'Order %s was loaded without the rounding settings it was priced under (itemRounding, totalRounding).',
+            $order,
+        ));
+    }
+
+    /**
+     * @param string $total the order's total
+     * @param string $gross the sum of its lines and VAT
+     * @param string $difference the first less the second
+     * @param string $bound the most rounding makes for the order
+     */
+    public static function totalOffItsItems(string $order, string $total, string $gross, string $difference, string $bound): self
+    {
+        return new self(sprintf(
+            'Order %s totals %s, and its lines and VAT add up to %s. The difference, %s, is more than rounding makes (at most %s for this order), so the total does not match the order\'s items. Check the order\'s total against its items, then generate the invoice again.',
+            $order,
+            $total,
+            $gross,
+            $difference,
+            $bound,
+        ));
+    }
+
     public static function rateWithoutShopTax(string $order, string $rate): self
     {
         return new self(sprintf(

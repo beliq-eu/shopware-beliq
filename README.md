@@ -78,7 +78,8 @@ Every amount on the invoice is one the order holds:
 - A line Shopware priced at several VAT rates becomes one line per rate, each
   with that rate's share, as shipping does.
 - The VAT at each rate is the order's stored tax. The totals are exact sums of
-  the lines and the VAT. Where the order's total differs from them, because
+  the lines and the VAT. Where the order's total differs from them by a
+  rounding, because
   the sales channel computes tax on the order's totals (the vertical tax
   calculation) or rounds the total to a cash interval, the difference is the
   rounding amount (BT-114).
@@ -93,7 +94,10 @@ way gets no invoice, and the failure on the order says why:
 - a line below zero, such as a promotion (an invoice line cannot have a
   negative price, EN 16931 BR-27);
 - a VAT rate on its lines with no tax of the order at that rate, or the
-  reverse.
+  reverse;
+- a total that differs from the lines and the VAT by more than rounding
+  makes: half a minor unit (half a cent at 2 decimals) for each line and each
+  VAT rate, plus half the interval the sales channel rounds the total to.
 
 beliq itself refuses an amount with more than two decimals, and a rounding
 amount on the Basic WL profile, which has no field for one. The business-only

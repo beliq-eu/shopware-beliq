@@ -268,6 +268,8 @@ final class ShopFiguresTest extends TestCase
         $order->setBillingAddress($this->billing());
         $order->setShippingCosts($shipping);
         $order->setDeliveries($this->delivery($shipping));
+        $order->setItemRounding(new CashRoundingConfig(2, 0.01, true));
+        $order->setTotalRounding(new CashRoundingConfig(2, 0.01, true));
         $order->setPrice(OrderPrice::of($order, $calculationType));
 
         return $order;

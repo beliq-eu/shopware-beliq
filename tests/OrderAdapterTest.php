@@ -30,6 +30,7 @@ use Shopware\Core\Checkout\Shipping\ShippingMethodEntity;
 use Shopware\Core\System\Country\CountryEntity;
 use Shopware\Core\System\Currency\CurrencyEntity;
 use Shopware\Core\Framework\Uuid\Uuid;
+use Shopware\Core\Framework\DataAbstractionLayer\Pricing\CashRoundingConfig;
 
 final class OrderAdapterTest extends TestCase
 {
@@ -937,6 +938,8 @@ final class OrderAdapterTest extends TestCase
         if ($customFields !== null) {
             $order->setCustomFields($customFields);
         }
+        $order->setItemRounding(new CashRoundingConfig(2, 0.01, true));
+        $order->setTotalRounding(new CashRoundingConfig(2, 0.01, true));
         $order->setPrice(OrderPrice::of($order));
 
         return $order;

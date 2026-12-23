@@ -306,6 +306,35 @@ final class InvoiceMapperTest extends TestCase
         self::assertSame(0.01, $invoice['roundingAmount']);
     }
 
+    /** An order total not recalculated after an edit is no rounding. */
+    public function testAGapLargerThanRoundingMakesIsRefused(): void
+    {
+        $order = $this->order(
+            [new SourceLine('Item', 2.0, 200.0, 19.0)],
+            ['rateTaxes' => [new RateTax(19.0, 38.0)], 'orderTotal' => 119.0],
+        );
+
+        $this->expectException(MissingOrderDataException::class);
+        $this->expectExceptionMessage('Order INV-2026-001 totals 119, and its lines and VAT add up to 238. The difference, -119, is more than rounding makes (at most 0.015 for this order)');
+        $this->mapper->toGenerateBody($order, 'xrechnung');
+    }
+
+    /**
+     * A total rounded to 0.05, as a Swiss shop rounds it, can be off by half
+     * that on top of half a cent for the line and for the rate.
+     */
+    public function testACashRoundingWidensWhatRoundingMakes(): void
+    {
+        $lines = [new SourceLine('Item', 1.0, 69.4, 8.1)];
+        $taxes = ['rateTaxes' => [new RateTax(8.1, 5.62)], 'orderTotal' => 75.05, 'totalRoundingInterval' => 0.05];
+
+        self::assertSame(0.03, $this->mapper->toGenerateBody($this->order($lines, $taxes), 'xrechnung')['invoice']['roundingAmount']);
+
+        $this->expectException(MissingOrderDataException::class);
+        $this->expectExceptionMessage('The difference, 0.04, is more than rounding makes (at most 0.035 for this order)');
+        $this->mapper->toGenerateBody($this->order($lines, ['orderTotal' => 75.06] + $taxes), 'xrechnung');
+    }
+
     /** PEPPOL-EN16931-R120: the price states the line's net exactly. */
     public function testThePriceIsTheShopsUnitPriceOrTheNetForTheQuantity(): void
     {
@@ -482,6 +511,8 @@ final class InvoiceMapperTest extends TestCase
             lines: $lines,
             rateTaxes: $rateTaxes,
             orderTotal: $orderTotal,
+            priceDecimals: 2,
+            totalRoundingInterval: $overrides['totalRoundingInterval'] ?? 0.01,
             dueDate: $overrides['dueDate'] ?? null,
             paymentMeans: $overrides['paymentMeans'] ?? null,
             paymentTerms: $overrides['paymentTerms'] ?? null,

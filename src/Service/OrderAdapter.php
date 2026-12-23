@@ -123,6 +123,8 @@ final class OrderAdapter
             lines: $lines,
             rateTaxes: $rateTaxes,
             orderTotal: $price->getTotalPrice(),
+            priceDecimals: ($order->getItemRounding() ?? throw MissingOrderDataException::roundingSettings($label))->getDecimals(),
+            totalRoundingInterval: ($order->getTotalRounding() ?? throw MissingOrderDataException::roundingSettings($label))->getInterval(),
             paymentMeans: $config->paymentMeans?->withReference($number),
             buyerReference: $buyerReference,
             zeroRateCategory: $config->zeroRateCategory,

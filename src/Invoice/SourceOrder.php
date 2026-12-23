@@ -18,7 +18,10 @@ namespace Beliq\Shopware\Invoice;
  * deliver-to country (BT-80), both null when the order does not send them.
  *
  * rateTaxes is the shop's own tax per rate for the whole order, shipping
- * included, and orderTotal the amount the shop charged.
+ * included, and orderTotal the amount the shop charged. priceDecimals is the
+ * decimals the shop rounds each price and tax to, and totalRoundingInterval
+ * the interval it rounds the order's total to (0.01, or 0.05 for a cash
+ * rounding).
  */
 final readonly class SourceOrder
 {
@@ -36,6 +39,8 @@ final readonly class SourceOrder
         public array $lines,
         public array $rateTaxes,
         public float $orderTotal,
+        public int $priceDecimals,
+        public float $totalRoundingInterval,
         public ?string $dueDate = null,
         public ?PaymentMeans $paymentMeans = null,
         public ?string $paymentTerms = null,
