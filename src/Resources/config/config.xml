@@ -172,10 +172,6 @@
                     <id>basicwl</id>
                     <name>Basic WL</name>
                 </option>
-                <option>
-                    <id>extended</id>
-                    <name>Extended</name>
-                </option>
             </options>
         </input-field>
         <input-field type="single-select">

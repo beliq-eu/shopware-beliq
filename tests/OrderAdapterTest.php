@@ -599,6 +599,36 @@ final class OrderAdapterTest extends TestCase
         self::assertNull($source->buyerReference);
     }
 
+    public function testTheExtendedProfileIsRefusedNamingTheSetting(): void
+    {
+        $order = $this->order(
+            taxStatus: CartPrice::TAX_STATE_NET,
+            lines: [$this->line('Item', 1, 100.0, [[19.0, 19.0, 100.0]], 'I-1')],
+            customer: $this->customer('b@x.test', 'B', 'X', 'BX', ['DE1'], CustomerEntity::ACCOUNT_TYPE_BUSINESS),
+            billing: $this->address('S 1', '10115', 'Berlin', 'DE', 'BX'),
+        );
+
+        $this->expectException(MissingOrderDataException::class);
+        $this->expectExceptionMessage('Order SW10001 is under the profile Extended, which the plugin no longer offers');
+
+        $this->adapter->toSourceOrder($order, $this->config(profile: 'extended'));
+    }
+
+    public function testAStoredExtendedProfileIsNoRefusalWhereTheStandardPinsItsOwn(): void
+    {
+        $order = $this->order(
+            taxStatus: CartPrice::TAX_STATE_NET,
+            lines: [$this->line('Item', 1, 100.0, [[19.0, 19.0, 100.0]], 'I-1')],
+            customer: $this->customer('b@x.test', 'B', 'X', 'BX', ['DE1'], CustomerEntity::ACCOUNT_TYPE_BUSINESS),
+            billing: $this->address('S 1', '10115', 'Berlin', 'DE', 'BX'),
+            customFields: ['beliq_buyer_reference' => '04011000-12345-67'],
+        );
+
+        $source = $this->adapter->toSourceOrder($order, $this->config(standard: 'xrechnung', profile: 'extended'));
+
+        self::assertSame('SW10001', $source->number);
+    }
+
     public function testPaymentMeansCarriesTheOrderNumberAsReference(): void
     {
         $order = $this->order(
@@ -665,13 +695,15 @@ final class OrderAdapterTest extends TestCase
         ?string $euBusiness = null,
         ?string $nonEu = null,
         array $reasons = [],
+        string $standard = 'zugferd',
+        string $profile = 'en16931',
     ): PluginConfig {
         return new PluginConfig(
             enabled: true,
             apiKey: 'test-key',
             baseUrl: 'https://api.beliq.eu',
-            standard: 'zugferd',
-            profile: 'en16931',
+            standard: $standard,
+            profile: $profile,
             output: 'pdf',
             businessOnly: true,
             triggerEvent: 'state_enter.order_transaction.state.paid',

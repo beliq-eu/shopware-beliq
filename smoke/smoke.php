@@ -799,6 +799,28 @@ try {
     check(false, 'the promotion case raised ' . $e->getMessage());
 }
 
+echo "\n== Case: a shop still under the profile Extended gets no invoice, and the failure names it ==\n";
+try {
+    // 0.3.0 no longer offers Extended; a shop that chose it before still holds the value.
+    configure(array_merge($base, $cases['German ZUGFeRD (hybrid pdf)']['config'], ['profile' => 'extended']));
+    $generatesBefore = $stub ? stubGenerateCount($baseUrl) : null;
+    $extended = placeOrder($shop, $product19, 1, $germanBuyer, SMOKE_BUYER_REFERENCE);
+    transition($extended['id'], 'paid');
+    check(beliqDocuments($extended['id']) === [], 'no beliq document for the order');
+    $failure = (string) (orderCustomFields($extended['id'])[FAILURE_FIELD] ?? '');
+    check(
+        str_contains($failure, 'the profile Extended') && str_contains($failure, 'BR-CO-25') && str_ends_with($failure, 'generate the invoice again.'),
+        'the failure on the order names the profile and BR-CO-25, in full (' . $failure . ')',
+    );
+    if ($stub) {
+        check(stubGenerateCount($baseUrl) === $generatesBefore, 'the stub saw no generate call');
+    }
+} catch (Throwable $e) {
+    check(false, 'the Extended case raised ' . $e->getMessage());
+} finally {
+    configure(['profile' => 'en16931']);
+}
+
 // Austria's company tax setting makes a company buyer with a VAT ID tax free, as
 // a shop selling to intra-EU businesses sets it up. Shopware then records the
 // order as tax free without a VAT ground, so the merchant states the category.

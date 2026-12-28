@@ -21,6 +21,21 @@ final class MissingOrderDataException extends \RuntimeException
     }
 
     /**
+     * Up to 0.2.5 the plugin offered the profile Extended. Factur-X's Extended
+     * rules apply BR-CO-25, which needs a due date (BT-9) or payment terms
+     * (BT-20) when an amount is due, and the plugin sends neither, so no
+     * Extended invoice from it passed. A shop that chose it still holds the
+     * value.
+     */
+    public static function retiredProfile(string $order): self
+    {
+        return new self(sprintf(
+            'Order %s is under the profile Extended, which the plugin no longer offers: it needs a due date (BT-9) or payment terms (BT-20) (BR-CO-25), and the plugin sends neither. Choose EN 16931 or Basic WL, then generate the invoice again.',
+            $order,
+        ));
+    }
+
+    /**
      * XRechnung requires the buyer reference (BR-DE-15), and Peppol BIS a buyer
      * reference or a purchase order reference (PEPPOL-EN16931-R003), of which
      * the plugin sends no purchase order reference. It is a reference the buyer

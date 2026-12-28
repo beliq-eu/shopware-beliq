@@ -89,6 +89,9 @@ Every amount on the invoice is one the order holds:
 The plugin rounds nothing and computes no tax. An order it cannot state this
 way gets no invoice, and the failure on the order says why:
 
+- the profile Extended, which the plugin no longer offers: Factur-X's
+  Extended rules need a due date (BT-9) or payment terms (BT-20) when an
+  amount is due (BR-CO-25), and the plugin sends neither;
 - no company and no first or last name for the buyer;
 - XRechnung or Peppol BIS with no `beliq_buyer_reference`;
 - a line below zero, such as a promotion (an invoice line cannot have a

@@ -70,12 +70,21 @@ final class OrderAdapter
     private const INTRA_COMMUNITY_CATEGORY = 'K';
 
     /**
+     * The profile the plugin no longer offers (MissingOrderDataException::retiredProfile).
+     */
+    private const RETIRED_PROFILE = 'extended';
+
+    /**
      * @param (\Closure(list<string>): array<string, list<string>>)|null $shippedDates
      *                                                                                 per delivery id, the Y-m-d dates the delivery was set to shipped
      *                                                                                 (DeliveryShippedDates); read only for an order in category K
      */
     public function toSourceOrder(OrderEntity $order, PluginConfig $config, ?\Closure $shippedDates = null): SourceOrder
     {
+        if ($config->effectiveProfile() === self::RETIRED_PROFILE) {
+            throw MissingOrderDataException::retiredProfile($order->getOrderNumber() ?? $order->getId());
+        }
+
         $taxStatus = $order->getTaxStatus() ?? $order->getPrice()->getTaxStatus();
         $taxFreeCategory = $taxStatus === CartPrice::TAX_STATE_FREE
             ? $this->taxFreeCategory($order, $config)
