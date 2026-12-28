@@ -171,7 +171,7 @@ final class OrderStateSubscriberTest extends TestCase
         self::assertNotNull($pending);
         self::assertSame(0, $pending->laterAttempts);
         self::assertCount(1, $this->recorder->failures);
-        self::assertSame('DATABASE_UNAVAILABLE (HTTP 503)', $this->recorder->failures[0]['description']);
+        self::assertSame('DATABASE_UNAVAILABLE (HTTP 503): down', $this->recorder->failures[0]['description']);
         self::assertSame($pending->nextAttemptAt, $this->recorder->failures[0]['nextAttemptAt']);
     }
 
@@ -188,7 +188,7 @@ final class OrderStateSubscriberTest extends TestCase
         );
 
         self::assertNull((new RetryStore(RetryDatabase::connect($this->dbFile)))->find($order->getId()));
-        self::assertSame('INVALID_INVOICE (HTTP 422)', $this->recorder->failures[0]['description']);
+        self::assertSame('INVALID_INVOICE (HTTP 422): invalid', $this->recorder->failures[0]['description']);
         self::assertNull($this->recorder->failures[0]['nextAttemptAt']);
     }
 

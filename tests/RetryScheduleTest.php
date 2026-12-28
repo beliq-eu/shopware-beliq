@@ -191,9 +191,52 @@ final class RetryScheduleTest extends TestCase
 
     public function testDescribesTheFailureForTheOrder(): void
     {
-        self::assertSame('DATABASE_UNAVAILABLE (HTTP 503)', RetrySchedule::describe(self::api(503, 'DATABASE_UNAVAILABLE')));
+        self::assertSame(
+            'DATABASE_UNAVAILABLE (HTTP 503): The database is unavailable',
+            RetrySchedule::describe(new BeliqApiException('The database is unavailable.', 'DATABASE_UNAVAILABLE', 503)),
+        );
         self::assertSame('connection: connect_timeout', RetrySchedule::describe(new BeliqTransportException(BeliqTransportException::CONNECT_TIMEOUT, 'x')));
         self::assertSame('Order has no billing address.', RetrySchedule::describe(new \RuntimeException('Order has no billing address.')));
+    }
+
+    public function testARefusalSaysWhatTheApiSaid(): void
+    {
+        $refusal = new BeliqApiException(
+            'roundingAmount (BT-114) has no slot in the Factur-X basicwl profile, and without it the amount due cannot satisfy BR-CO-16; use the EN16931 or EXTENDED profile, or leave the rounding out',
+            'VALIDATION_ERROR',
+            400,
+        );
+
+        self::assertSame(
+            'VALIDATION_ERROR (HTTP 400): roundingAmount (BT-114) has no slot in the Factur-X basicwl profile, and without it the amount due cannot satisfy BR-CO-16; use the EN16931 or EXTENDED profile, or leave the rounding out',
+            RetrySchedule::describe($refusal),
+        );
+    }
+
+    public function testARejectedInvoiceNamesEachRuleItFailedOnce(): void
+    {
+        $details = ['validationResult' => [
+            'valid' => false,
+            'errors' => [
+                ['ruleId' => 'BR-CO-25', 'severity' => 'fatal', 'message' => 'a'],
+                ['ruleId' => 'BR-FXEXT-S-09b', 'severity' => 'fatal', 'message' => 'b'],
+                ['ruleId' => 'BR-CO-25', 'severity' => 'fatal', 'message' => 'c'],
+            ],
+            'warnings' => [['ruleId' => 'BR-W-1', 'severity' => 'warning', 'message' => 'd']],
+        ]];
+
+        self::assertSame(
+            'INVALID_INVOICE (HTTP 422): Generated invoice failed validation (BR-CO-25, BR-FXEXT-S-09b)',
+            RetrySchedule::describe(new BeliqApiException('Generated invoice failed validation', 'INVALID_INVOICE', 422, $details)),
+        );
+    }
+
+    public function testTheDescriptionIsCutAt255Characters(): void
+    {
+        $description = RetrySchedule::describe(new BeliqApiException(str_repeat('ü', 300), 'VALIDATION_ERROR', 400));
+
+        self::assertSame(255, mb_strlen($description));
+        self::assertStringStartsWith('VALIDATION_ERROR (HTTP 400): üü', $description);
     }
 
     private static function api(int $status, string $code, ?int $retryAfter = null): BeliqApiException

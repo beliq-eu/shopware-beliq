@@ -270,7 +270,9 @@ before the plugin calls beliq, and the failure names the field and its value.
 The order's state change always goes through. When the automatic invoice's
 first attempt fails, the plugin records the failure on the order (Orders, the
 order's Details tab, Custom fields, "beliq e-invoice": when it failed, the beliq
-error code or the connection failure, and when the next attempt is due) and,
+error code with the HTTP status and beliq's message, and for an invoice beliq
+rejected (422 `INVALID_INVOICE`) the rules it failed, cut to 255 characters, or
+the connection failure, and when the next attempt is due) and,
 for a failure a wait can help, tries again later. What is retried, and when
 (`src/Retry/RetrySchedule.php`), follows the beliq SDKs (`@beliq/sdk` 0.7.4,
 `beliq` 0.7.2) with two departures: the first attempt's own timeout is retried

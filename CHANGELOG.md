@@ -43,6 +43,11 @@
   sends neither. A shop that chose Extended gets no ZUGFeRD or Factur-X
   invoice until it chooses EN 16931 or Basic WL, and the failure on the order
   says so.
+- A failure on the order says what beliq answered: its error code, the HTTP
+  status and its message, and for an invoice beliq rejected, the rules it
+  failed, as in `INVALID_INVOICE (HTTP 422): Generated invoice failed
+  validation (BR-CO-25)`. Up to 0.2.16 the order showed the error code and
+  the HTTP status only.
 
 ## 0.2.16 (2026-12-17)
 
