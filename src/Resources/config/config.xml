@@ -163,6 +163,9 @@
             <label>Profile</label>
             <label lang="de-DE">Profil</label>
             <defaultValue>en16931</defaultValue>
+            <!-- The API also takes extended. Its rules need a due date (BT-9) or payment
+                 terms (BT-20) when an amount is due (BR-CO-25), and the plugin sends
+                 neither, so it is not offered; OrderAdapter refuses a stored value. -->
             <options>
                 <option>
                     <id>en16931</id>

@@ -21,7 +21,7 @@ final class MissingOrderDataException extends \RuntimeException
     }
 
     /**
-     * Up to 0.2.5 the plugin offered the profile Extended. Factur-X's Extended
+     * Up to 0.2.16 the plugin offered the profile Extended. Factur-X's Extended
      * rules apply BR-CO-25, which needs a due date (BT-9) or payment terms
      * (BT-20) when an amount is due, and the plugin sends neither, so no
      * Extended invoice from it passed. A shop that chose it still holds the

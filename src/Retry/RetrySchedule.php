@@ -63,7 +63,7 @@ final class RetrySchedule
     public const ATTEMPT_LEASE_SECONDS = 300;
 
     /**
-     * The failure field keeps 255 characters.
+     * The retry table keeps the description in last_error, a VARCHAR(255).
      */
     private const DESCRIPTION_MAX_CHARS = 255;
 

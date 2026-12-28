@@ -613,7 +613,7 @@ final class OrderAdapterTest extends TestCase
             self::fail('An order under the profile Extended got an invoice.');
         } catch (MissingOrderDataException $e) {
             self::assertStringStartsWith('Order SW10001 is under the profile Extended, no longer offered', $e->getMessage());
-            // The failure field keeps 255 characters, and the end says what to do.
+            // The description is cut at 255 characters, and the end says what to do.
             self::assertStringEndsWith('under "Profile" and save, then generate the invoice again.', $e->getMessage());
             self::assertLessThanOrEqual(255, mb_strlen($e->getMessage()));
         }
