@@ -191,10 +191,11 @@ function beliqDocuments(string $orderId): array
  * A buyer checks out one product as a guest; returns the order id and number.
  * The merchant then sets the buyer reference the buyer gave in the order's
  * custom field, which XRechnung and Peppol BIS need; null leaves it unset.
+ * $promotionCode is redeemed in the cart before the order is placed.
  *
  * @param array{country: string, city: string, zipcode: string, company: ?string, vatId: ?string} $buyer
  */
-function placeOrder(array $shop, string $productId, int $quantity, array $buyer, ?string $buyerReference = SMOKE_BUYER_REFERENCE): array
+function placeOrder(array $shop, string $productId, int $quantity, array $buyer, ?string $buyerReference = SMOKE_BUYER_REFERENCE, ?string $promotionCode = null): array
 {
     $business = $buyer['company'] !== null;
     $billing = [
@@ -223,6 +224,11 @@ function placeOrder(array $shop, string $productId, int $quantity, array $buyer,
     [, $token] = store('POST', '/checkout/cart/line-item', $shop['accessKey'], $token, [
         'items' => [['type' => 'product', 'referencedId' => $productId, 'id' => $productId, 'quantity' => $quantity]],
     ]);
+    if ($promotionCode !== null) {
+        [, $token] = store('POST', '/checkout/cart/line-item', $shop['accessKey'], $token, [
+            'items' => [['type' => 'promotion', 'referencedId' => $promotionCode]],
+        ]);
+    }
     [$order] = store('POST', '/checkout/order', $shop['accessKey'], $token);
     if ($buyerReference !== null) {
         admin('PATCH', '/order/' . $order['id'], ['customFields' => ['beliq_buyer_reference' => $buyerReference]]);
@@ -760,6 +766,37 @@ try {
     }
 } catch (Throwable $e) {
     check(false, 'the missing-reason case raised ' . $e->getMessage());
+}
+
+echo "\n== Case: an order with a promotion gets no invoice, and the failure names the line ==\n";
+try {
+    configure($base + $cases['German XRechnung (xml)']['config']);
+    admin('POST', '/_action/sync', ['smoke-promotion' => ['entity' => 'promotion', 'action' => 'upsert', 'payload' => [[
+        'id' => sid('promotion-smoke'),
+        'name' => 'beliq smoke 5 off',
+        'active' => true,
+        'useCodes' => true,
+        'useIndividualCodes' => false,
+        'code' => 'BELIQSMOKE5',
+        'salesChannels' => [['id' => sid('promotion-smoke-channel'), 'salesChannelId' => $channel['id'], 'priority' => 1]],
+        'discounts' => [['id' => sid('promotion-smoke-discount'), 'scope' => 'cart', 'type' => 'absolute', 'value' => 5.0, 'considerAdvancedRules' => false]],
+    ]]]]);
+    $generatesBefore = $stub ? stubGenerateCount($baseUrl) : null;
+    $promoted = placeOrder($shop, $product19, 1, $germanBuyer, SMOKE_BUYER_REFERENCE, 'BELIQSMOKE5');
+    $promotionLines = search('order-line-item', ['filter' => [
+        ['type' => 'equals', 'field' => 'orderId', 'value' => $promoted['id']],
+        ['type' => 'equals', 'field' => 'type', 'value' => 'promotion'],
+    ]]);
+    check(count($promotionLines) === 1, 'the order holds the promotion line');
+    transition($promoted['id'], 'paid');
+    check(beliqDocuments($promoted['id']) === [], 'no beliq document for the order');
+    $failure = (string) (orderCustomFields($promoted['id'])[FAILURE_FIELD] ?? '');
+    check(str_contains($failure, 'beliq smoke 5 off') && str_contains($failure, 'BR-27'), 'the failure on the order names the promotion line and BR-27 (' . $failure . ')');
+    if ($stub) {
+        check(stubGenerateCount($baseUrl) === $generatesBefore, 'the stub saw no generate call');
+    }
+} catch (Throwable $e) {
+    check(false, 'the promotion case raised ' . $e->getMessage());
 }
 
 // Austria's company tax setting makes a company buyer with a VAT ID tax free, as
