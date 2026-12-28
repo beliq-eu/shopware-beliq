@@ -9,6 +9,6 @@ permissions:
 
 jobs:
   tag-version:
-    uses: beliq-eu/.github/.github/workflows/tag-version.yml@dbabea3947d702aeb47668e9351defa33ae730bb # main
+    uses: beliq-eu/.github/.github/workflows/tag-version.yml@17758616173a564706b723bef01f45e357e949d9 # main
     with:
       manifests: composer.json
