@@ -163,6 +163,9 @@
             <label>Profile</label>
             <label lang="de-DE">Profil</label>
             <defaultValue>en16931</defaultValue>
+            <!-- The API also takes extended. Its rules need a due date (BT-9) or payment
+                 terms (BT-20) when an amount is due (BR-CO-25), and the plugin sends
+                 neither, so it is not offered; OrderAdapter refuses a stored value. -->
             <options>
                 <option>
                     <id>en16931</id>
@@ -171,10 +174,6 @@
                 <option>
                     <id>basicwl</id>
                     <name>Basic WL</name>
-                </option>
-                <option>
-                    <id>extended</id>
-                    <name>Extended</name>
                 </option>
             </options>
         </input-field>
@@ -200,8 +199,8 @@
             <name>businessOnly</name>
             <label>Only for business orders</label>
             <label lang="de-DE">Nur für Geschäftskunden</label>
-            <helpText>Generate only when the buyer looks like a business (VAT ID, company, or business account). Turn off to generate for every order.</helpText>
-            <helpText lang="de-DE">Nur erstellen, wenn der Käufer als Unternehmen erkennbar ist (USt-IdNr., Firma oder Geschäftskundenkonto). Deaktivieren Sie diese Option, um für jede Bestellung eine Rechnung zu erstellen.</helpText>
+            <helpText>Generate only when the buyer looks like a business (VAT ID, company, or business account). Turn off to generate for every order. An order whose buyer has no company and no name gets no invoice.</helpText>
+            <helpText lang="de-DE">Nur erstellen, wenn der Käufer als Unternehmen erkennbar ist (USt-IdNr., Firma oder Geschäftskundenkonto). Deaktivieren Sie diese Option, um für jede Bestellung eine Rechnung zu erstellen. Eine Bestellung, deren Käufer weder eine Firma noch einen Namen hat, erhält keine Rechnung.</helpText>
             <defaultValue>true</defaultValue>
         </input-field>
         <input-field type="single-select">

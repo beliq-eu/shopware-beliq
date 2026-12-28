@@ -3,22 +3,24 @@
 namespace Beliq\Shopware\Service;
 
 use Beliq\Shopware\Exception\MissingOrderDataException;
+use Beliq\Shopware\Invoice\Decimal;
 use Beliq\Shopware\Invoice\SourceLine;
 use Beliq\Shopware\Invoice\SourceOrder;
 
 /**
- * Turns a normalized SourceOrder into a beliq generate body. This is the part a
- * store plugin actually owns: mapping order figures onto EN 16931 semantics so
- * the generated document passes the business rules.
+ * Turns a normalized SourceOrder into a beliq generate body. Every amount it
+ * writes is a figure the shop holds, as the shop rounds it, or an exact sum or
+ * difference of such figures (Decimal). It computes no tax and rounds nothing.
  *
- * VAT is computed per category group (BR-CO-17): the category tax amount is the
- * category taxable amount times the rate, rounded once. Grand totals are derived
- * from those group sums so net + tax = gross holds exactly (BR-CO-15).
- *
- * Each line net is rounded once, and every sum is taken over the rounded values:
- * the invoice's line total (BT-106) and each group's taxable amount (BT-116) must
- * equal the sum of the line nets as emitted (BR-CO-10, BR-S-08), which rounding an
- * unrounded sum does not guarantee.
+ * Each VAT breakdown (BG-23) takes the shop's own tax at its rate as its tax
+ * amount (BT-117), and the sum of its lines' nets as its taxable amount (BT-116,
+ * BR-S-08). The document totals are the sums of the breakdowns (BR-CO-10,
+ * BR-CO-14, BR-CO-15). Where the shop's order total differs from that gross,
+ * because the shop computed its tax on the order's totals and not per line, or
+ * rounded the total to a cash interval, the difference is the rounding amount
+ * (BT-114), which EN 16931 adds to the gross to make the amount due (BR-CO-16).
+ * A difference larger than rounding makes is no rounding, and the order is
+ * refused.
  *
  * A VAT breakdown in a category that needs an exemption reason carries the
  * merchant's reason for that category. Standard rated (BR-S-10) and zero rated
@@ -61,15 +63,14 @@ final class InvoiceMapper
 
         $lines = [];
         foreach ($order->lines as $line) {
-            $category = $this->deriveCategory($line, $order);
             $lines[] = [
                 'description' => $line->description,
                 'quantity' => $line->quantity,
                 'unitCode' => $line->unitCode,
-                'unitPrice' => $this->round2($line->unitNetPrice),
-                'lineTotal' => $this->lineNet($line),
+                ...$this->price($line),
+                'lineTotal' => $line->lineNetTotal,
                 'vatRate' => $line->vatRate,
-                'vatCategoryCode' => $category,
+                'vatCategoryCode' => $this->deriveCategory($line, $order),
                 ...($line->itemId !== null ? ['itemId' => $line->itemId] : []),
             ];
         }
@@ -83,11 +84,13 @@ final class InvoiceMapper
             }
         }
 
-        $taxSummary = $this->buildTaxSummary($order->lines, $order);
+        $taxSummary = $this->buildTaxSummary($order);
 
-        $totalNet = $this->round2(array_sum(array_column($taxSummary, 'taxableAmount')));
-        $totalTax = $this->round2(array_sum(array_column($taxSummary, 'taxAmount')));
-        $totalGross = $this->round2($totalNet + $totalTax);
+        $totalNet = Decimal::sum(...array_column($taxSummary, 'taxableAmount'));
+        $totalTax = Decimal::sum(...array_column($taxSummary, 'taxAmount'));
+        $totalGross = Decimal::sum($totalNet, $totalTax);
+        $rounding = Decimal::sum($order->orderTotal, -$totalGross);
+        $this->refuseAGapNoRoundingMakes($order, $totalGross, $rounding, $taxSummary);
 
         $invoice = [
             'number' => $order->number,
@@ -101,6 +104,10 @@ final class InvoiceMapper
             'totalTaxAmount' => $totalTax,
             'totalGrossAmount' => $totalGross,
         ];
+
+        if ($rounding !== 0.0) {
+            $invoice['roundingAmount'] = $rounding;
+        }
 
         if ($order->dueDate !== null) {
             $invoice['dueDate'] = $order->dueDate;
@@ -143,8 +150,10 @@ final class InvoiceMapper
     }
 
     /**
-     * A line taxed above 0% is standard rated. A 0% line takes the order's
-     * configured zero-rate category. An explicit per-line category always wins.
+     * A line taxed above 0% is standard rated: S is the UNCL 5305 code for the
+     * standard rate, and BR-S-05 asks a rate above 0 for it. A 0% line takes the
+     * order's configured zero-rate category. An explicit per-line category
+     * always wins.
      */
     public function deriveCategory(SourceLine $line, SourceOrder $order): string
     {
@@ -158,28 +167,76 @@ final class InvoiceMapper
     }
 
     /**
-     * Group lines by category and rate, then compute the category tax once on the
-     * summed taxable amount. Sorted by category then rate for a stable result.
+     * Each figure the shop rounded, each line's net and each rate's tax, is at
+     * most half a minor unit off, and the order's total at most half its
+     * rounding interval, so the rounding amount is at most their sum. A larger
+     * gap between the order's total and its lines and VAT is something else,
+     * and the invoice would show it as a rounding.
      *
-     * @param list<SourceLine> $lines
-     *
-     * @return list<array<string, string|float>>
+     * @param list<array{vatCategoryCode: string, vatRate: float, taxableAmount: float, taxAmount: float, exemptionReasonCode?: string, exemptionReasonText?: string}> $taxSummary
      */
-    private function buildTaxSummary(array $lines, SourceOrder $order): array
+    private function refuseAGapNoRoundingMakes(SourceOrder $order, float $gross, float $rounding, array $taxSummary): void
     {
-        /** @var array<string, array{vatCategoryCode: string, vatRate: float, taxableAmount: float}> $groups */
+        $taxedRates = count(array_filter($taxSummary, static fn (array $group): bool => $group['vatRate'] > 0.0));
+        $bound = Decimal::sum(
+            $order->totalRoundingInterval / 2,
+            ...array_fill(0, count($order->lines) + $taxedRates, 0.5 * 10 ** -$order->priceDecimals),
+        );
+        if (abs($rounding) <= $bound) {
+            return;
+        }
+
+        throw MissingOrderDataException::totalOffItsItems(
+            $order->number,
+            Decimal::shortest($order->orderTotal),
+            Decimal::shortest($gross),
+            Decimal::shortest($rounding),
+            Decimal::shortest($bound),
+        );
+    }
+
+    /**
+     * The line's price (BT-146). Where the shop holds the net unit price it made
+     * the line's net from, that is the price, for one unit. Where it holds none,
+     * the price is the line's net and the price base quantity (BT-149) the
+     * line's quantity, the number of units the price applies to. Either way
+     * BT-131 = BT-129 x BT-146 / BT-149 holds exactly (PEPPOL-EN16931-R120) with
+     * no unit price divided out.
+     *
+     * @return array<string, float>
+     */
+    private function price(SourceLine $line): array
+    {
+        if ($line->unitNetPrice !== null) {
+            return ['unitPrice' => $line->unitNetPrice];
+        }
+
+        return ['unitPrice' => $line->lineNetTotal, 'priceBaseQuantity' => $line->quantity];
+    }
+
+    /**
+     * One breakdown per category and rate, sorted by category then rate. A rate
+     * above 0 takes the shop's tax at that rate; a rate the lines carry with no
+     * tax of the shop's, or a tax of the shop's at a rate no line carries, is an
+     * order the invoice cannot state, and it is refused.
+     *
+     * @return list<array{vatCategoryCode: string, vatRate: float, taxableAmount: float, taxAmount: float, exemptionReasonCode?: string, exemptionReasonText?: string}>
+     */
+    private function buildTaxSummary(SourceOrder $order): array
+    {
+        $shopTax = [];
+        foreach ($order->rateTaxes as $rateTax) {
+            $rate = Decimal::shortest($rateTax->vatRate);
+            $shopTax[$rate] = Decimal::sum($shopTax[$rate] ?? 0.0, $rateTax->amount);
+        }
+
+        /** @var array<string, array{vatCategoryCode: string, vatRate: float, nets: list<float>}> $groups */
         $groups = [];
-        foreach ($lines as $line) {
+        foreach ($order->lines as $line) {
             $category = $this->deriveCategory($line, $order);
-            $key = $category . '@' . number_format($line->vatRate, 4, '.', '');
-            if (!isset($groups[$key])) {
-                $groups[$key] = [
-                    'vatCategoryCode' => $category,
-                    'vatRate' => $line->vatRate,
-                    'taxableAmount' => 0.0,
-                ];
-            }
-            $groups[$key]['taxableAmount'] += $this->lineNet($line);
+            $key = $category . '@' . Decimal::shortest($line->vatRate);
+            $groups[$key] ??= ['vatCategoryCode' => $category, 'vatRate' => $line->vatRate, 'nets' => []];
+            $groups[$key]['nets'][] = $line->lineNetTotal;
         }
 
         uasort($groups, static function (array $a, array $b): int {
@@ -188,21 +245,31 @@ final class InvoiceMapper
 
         $summary = [];
         foreach ($groups as $group) {
-            $taxable = $this->round2($group['taxableAmount']);
+            $rate = Decimal::shortest($group['vatRate']);
+            if ($group['vatRate'] > 0.0 && !array_key_exists($rate, $shopTax)) {
+                throw MissingOrderDataException::rateWithoutShopTax($order->number, $rate);
+            }
             $summary[] = [
                 'vatCategoryCode' => $group['vatCategoryCode'],
                 'vatRate' => $group['vatRate'],
-                'taxableAmount' => $taxable,
-                'taxAmount' => $this->round2($taxable * $group['vatRate'] / 100),
+                'taxableAmount' => Decimal::sum(...$group['nets']),
+                'taxAmount' => $group['vatRate'] > 0.0 ? $shopTax[$rate] : 0.0,
                 ...$this->exemptionReason($group['vatCategoryCode'], $order),
             ];
+            unset($shopTax[$rate]);
+        }
+
+        foreach ($shopTax as $rate => $amount) {
+            if ($amount !== 0.0) {
+                throw MissingOrderDataException::shopTaxWithoutLine($order->number, (string) $rate);
+            }
         }
 
         return $summary;
     }
 
     /**
-     * @return array<string, string> the reason fields for a breakdown in this category
+     * @return array{exemptionReasonCode?: string, exemptionReasonText?: string} the reason fields for a breakdown in this category
      */
     private function exemptionReason(string $category, SourceOrder $order): array
     {
@@ -217,15 +284,5 @@ final class InvoiceMapper
         }
 
         return $reason;
-    }
-
-    private function lineNet(SourceLine $line): float
-    {
-        return $this->round2($line->lineNetTotal);
-    }
-
-    private function round2(float $value): float
-    {
-        return round($value, 2, PHP_ROUND_HALF_UP);
     }
 }

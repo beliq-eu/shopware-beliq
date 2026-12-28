@@ -62,6 +62,11 @@ final class RetrySchedule
      */
     public const ATTEMPT_LEASE_SECONDS = 300;
 
+    /**
+     * The retry table keeps the description in last_error, a VARCHAR(255).
+     */
+    private const DESCRIPTION_MAX_CHARS = 255;
+
     // beliq error codes, as the API's error list names them (openapi.json).
     // The 429s no wait clears before the billing window turns: the monthly quota, and
     // the extra-document ceiling above it. Their Retry-After can be weeks.
@@ -169,18 +174,51 @@ final class RetrySchedule
     }
 
     /**
-     * What the order shows: the beliq error code, the transport class, or the plugin's own message.
+     * What the order shows: the beliq error code with the API's own message and,
+     * for an invoice the engine rejected, the rules it failed; the transport
+     * class; or the plugin's own message.
      */
     public static function describe(\Throwable $failure): string
     {
         if ($failure instanceof BeliqApiException) {
-            return $failure->apiCode . ' (HTTP ' . $failure->status . ')';
+            $text = $failure->apiCode . ' (HTTP ' . $failure->status . '): ' . rtrim($failure->getMessage(), '. ');
+            $rules = self::failedRules($failure->details);
+            if ($rules !== []) {
+                $text .= ' (' . implode(', ', $rules) . ')';
+            }
+
+            return mb_substr($text, 0, self::DESCRIPTION_MAX_CHARS);
         }
         if ($failure instanceof BeliqTransportException) {
             return 'connection: ' . $failure->kind;
         }
 
-        return mb_substr($failure->getMessage(), 0, 255);
+        return mb_substr($failure->getMessage(), 0, self::DESCRIPTION_MAX_CHARS);
+    }
+
+    /**
+     * The rule ids of a rejected invoice's errors, each once, as the API's 422
+     * INVALID_INVOICE carries them in details.validationResult.errors.
+     *
+     * @return list<string>
+     */
+    private static function failedRules(mixed $details): array
+    {
+        $result = is_array($details) ? ($details['validationResult'] ?? null) : null;
+        $errors = is_array($result) ? ($result['errors'] ?? null) : null;
+        if (!is_array($errors)) {
+            return [];
+        }
+
+        $rules = [];
+        foreach ($errors as $error) {
+            $rule = is_array($error) ? ($error['ruleId'] ?? null) : null;
+            if (is_string($rule) && $rule !== '' && !in_array($rule, $rules, true)) {
+                $rules[] = $rule;
+            }
+        }
+
+        return $rules;
     }
 
     /**

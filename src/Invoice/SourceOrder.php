@@ -16,11 +16,18 @@ namespace Beliq\Shopware\Invoice;
  *
  * deliveryDate is the actual delivery date (BT-72) and deliverToCountryCode the
  * deliver-to country (BT-80), both null when the order does not send them.
+ *
+ * rateTaxes is the shop's own tax per rate for the whole order, shipping
+ * included, and orderTotal the amount the shop charged. priceDecimals is the
+ * decimals the shop rounds each price and tax to, and totalRoundingInterval
+ * the interval it rounds the order's total to (0.01, or 0.05 for a cash
+ * rounding).
  */
 final readonly class SourceOrder
 {
     /**
      * @param list<SourceLine> $lines
+     * @param list<RateTax> $rateTaxes
      * @param array<string, ExemptionReason> $exemptionReasons
      */
     public function __construct(
@@ -30,27 +37,20 @@ final readonly class SourceOrder
         public Party $seller,
         public Party $buyer,
         public array $lines,
+        public array $rateTaxes,
+        public float $orderTotal,
+        public int $priceDecimals,
+        public float $totalRoundingInterval,
         public ?string $dueDate = null,
         public ?PaymentMeans $paymentMeans = null,
         public ?string $paymentTerms = null,
         public ?string $buyerReference = null,
         public ?string $orderReference = null,
         public ?string $note = null,
-        public bool $buyerFlaggedBusiness = false,
         public string $zeroRateCategory = 'Z',
         public array $exemptionReasons = [],
         public ?string $deliveryDate = null,
         public ?string $deliverToCountryCode = null,
     ) {
-    }
-
-    /**
-     * A buyer counts as a business when it carries a VAT ID or the order was
-     * flagged business at checkout. Drives whether the plugin generates at all.
-     */
-    public function buyerIsBusiness(): bool
-    {
-        return $this->buyerFlaggedBusiness
-            || ($this->buyer->vatId !== null && $this->buyer->vatId !== '');
     }
 }
