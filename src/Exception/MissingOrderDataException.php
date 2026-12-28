@@ -25,12 +25,12 @@ final class MissingOrderDataException extends \RuntimeException
      * rules apply BR-CO-25, which needs a due date (BT-9) or payment terms
      * (BT-20) when an amount is due, and the plugin sends neither, so no
      * Extended invoice from it passed. A shop that chose it still holds the
-     * value.
+     * value, which the settings no longer show, so the message says to save.
      */
     public static function retiredProfile(string $order): self
     {
         return new self(sprintf(
-            'Order %s is under the profile Extended, which the plugin no longer offers: it needs a due date (BT-9) or payment terms (BT-20) (BR-CO-25), and the plugin sends neither. Choose EN 16931 or Basic WL, then generate the invoice again.',
+            'Order %s is under the profile Extended, no longer offered: it needs a due date (BT-9) or payment terms (BT-20) (BR-CO-25), and the plugin sends neither. Choose EN 16931 or Basic WL under "Profile" and save, then generate the invoice again.',
             $order,
         ));
     }

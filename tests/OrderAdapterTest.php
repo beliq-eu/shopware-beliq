@@ -608,10 +608,15 @@ final class OrderAdapterTest extends TestCase
             billing: $this->address('S 1', '10115', 'Berlin', 'DE', 'BX'),
         );
 
-        $this->expectException(MissingOrderDataException::class);
-        $this->expectExceptionMessage('Order SW10001 is under the profile Extended, which the plugin no longer offers');
-
-        $this->adapter->toSourceOrder($order, $this->config(profile: 'extended'));
+        try {
+            $this->adapter->toSourceOrder($order, $this->config(profile: 'extended'));
+            self::fail('An order under the profile Extended got an invoice.');
+        } catch (MissingOrderDataException $e) {
+            self::assertStringStartsWith('Order SW10001 is under the profile Extended, no longer offered', $e->getMessage());
+            // The failure field keeps 255 characters, and the end says what to do.
+            self::assertStringEndsWith('under "Profile" and save, then generate the invoice again.', $e->getMessage());
+            self::assertLessThanOrEqual(255, mb_strlen($e->getMessage()));
+        }
     }
 
     public function testAStoredExtendedProfileIsNoRefusalWhereTheStandardPinsItsOwn(): void
